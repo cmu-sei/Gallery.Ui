@@ -51,6 +51,7 @@ import {
 import { XApiService } from 'src/app/services/xapi/xapi.service';
 import { TopbarView } from 'src/app/components/shared/top-bar/topbar.models';
 import { TeamQuery } from 'src/app/data/team/team.query';
+import { ExhibitStore } from 'src/app/data/exhibit/exhibit.store';
 import { renderComponent } from 'src/app/test-utils/render-component';
 import { ApiStub } from 'src/app/test-utils/api-stub';
 import { activatedRouteStub } from 'src/app/test-utils/activated-route';
@@ -156,6 +157,7 @@ async function renderHome(
   const userArticleApi = {
     getExhibitTeamUserArticles: vi.fn(() => of([])),
   } satisfies ApiStub<UserArticleService>;
+  const route = activatedRouteStub(queryParams);
   const rendered = await renderComponent(HomeAppComponent, {
     imports: [
       MatButtonModule,
@@ -177,7 +179,7 @@ async function renderHome(
       ...permissionDataProviders(grants),
       {
         provide: ActivatedRoute,
-        useValue: activatedRouteStub(queryParams).route,
+        useValue: route.route,
       },
       { provide: SignalRService, useValue: signalR },
       { provide: XApiService, useValue: xApi },
@@ -186,8 +188,8 @@ async function renderHome(
         // The home page reads only these keys.
         useValue: {
           settings: {
-            AppTitle: '',
-            AppTopBarText: '',
+            AppTitle: 'Gallery',
+            AppTopBarText: 'Gallery - Exercise Information Sharing',
             AppTopBarImage: '',
             AppLandingBackgroundImage: backgroundImage,
           },
@@ -259,6 +261,7 @@ async function renderHome(
     cardApi,
     teamCardApi,
     userArticleApi,
+    setQueryParams: route.setQueryParams,
   };
 }
 
@@ -287,6 +290,97 @@ describe('HomeAppComponent', () => {
     expect(table.getByText('Exercise')).toBeInTheDocument();
     expect(signalR.startConnection).toHaveBeenCalledWith(ApplicationArea.home);
     expect(signalR.join).toHaveBeenCalledOnce();
+  });
+
+  describe('top bar title', () => {
+    const topbarTitle = (stub: (t: typeof TopbarStubComponent) => unknown) =>
+      (stub(TopbarStubComponent) as TopbarStubComponent | undefined)?.title();
+
+    /**
+     * Verifies: the exhibit list keeps AppTopBarText in the top bar.
+     * Interacts with: ComnSettingsService.settings (stub), TopbarStubComponent title input.
+     * Data: no query params.
+     */
+    it('shows AppTopBarText on the exhibit list', async () => {
+      const { stub } = await renderHome({ system: [] });
+
+      expect(topbarTitle(stub)).toBe('Gallery - Exercise Information Sharing');
+    });
+
+    /**
+     * Verifies: an open exhibit's name is shown in the top bar after AppTitle, on both the wall and the archive.
+     * Interacts with: ExhibitService.getExhibit via the real ExhibitDataService and ExhibitQuery, TopbarStubComponent title input.
+     * Data: ?exhibit=x1 with section wall, then archive; exhibit x1 named Drill.
+     */
+    it.each(['wall', 'archive'])(
+      'names the open exhibit on the %s',
+      async (section) => {
+        const { stub } = await renderHome(
+          { system: [SystemPermission.ViewExhibits] },
+          { exhibit: 'x1', section },
+        );
+
+        expect(topbarTitle(stub)).toBe('Gallery - Drill');
+      },
+    );
+
+    /**
+     * Verifies: a rename of the open exhibit (as a SignalR update writes it to the store) updates the top bar, and a cleared name falls back to AppTopBarText.
+     * Interacts with: real ExhibitStore and ExhibitQuery.selectActive, TopbarStubComponent title input.
+     * Data: ?exhibit=x1&section=wall; x1 renamed to Night Drill, then to an empty name.
+     */
+    it('follows a rename of the open exhibit', async () => {
+      const { stub, fixture } = await renderHome(
+        { system: [SystemPermission.ViewExhibits] },
+        { exhibit: 'x1', section: 'wall' },
+      );
+      const store = TestBed.inject(ExhibitStore);
+
+      store.update('x1', { name: 'Night Drill' });
+      fixture.detectChanges();
+      expect(topbarTitle(stub)).toBe('Gallery - Night Drill');
+
+      store.update('x1', { name: '' });
+      fixture.detectChanges();
+      expect(topbarTitle(stub)).toBe('Gallery - Exercise Information Sharing');
+    });
+
+    /**
+     * Verifies: going back to the exhibit list puts AppTopBarText back in the top bar.
+     * Interacts with: the route subscription in startup(), TopbarStubComponent title input.
+     * Data: ?exhibit=x1&section=wall, then no query params.
+     */
+    it('restores AppTopBarText on leaving the exhibit', async () => {
+      const { stub, fixture, setQueryParams } = await renderHome(
+        { system: [SystemPermission.ViewExhibits] },
+        { exhibit: 'x1', section: 'wall' },
+      );
+      expect(topbarTitle(stub)).toBe('Gallery - Drill');
+
+      setQueryParams({});
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(topbarTitle(stub)).toBe('Gallery - Exercise Information Sharing');
+    });
+
+    /**
+     * Verifies: switching to another exhibit does not keep the previous exhibit's name while the new one has not loaded.
+     * Interacts with: the route subscription in startup(), ExhibitQuery.getEntity, TopbarStubComponent title input.
+     * Data: ?exhibit=x1&section=wall, then ?exhibit=x2&section=wall; the getExhibit stub only ever returns x1, so x2 never loads.
+     */
+    it('drops the previous name while the next exhibit loads', async () => {
+      const { stub, fixture, setQueryParams } = await renderHome(
+        { system: [SystemPermission.ViewExhibits] },
+        { exhibit: 'x1', section: 'wall' },
+      );
+
+      setQueryParams({ exhibit: 'x2', section: 'wall' });
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(topbarTitle(stub)).toBe('Gallery - Exercise Information Sharing');
+    });
   });
 
   /**
