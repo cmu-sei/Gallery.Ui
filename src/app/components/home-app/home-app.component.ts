@@ -169,6 +169,7 @@ export class HomeAppComponent implements OnDestroy, OnInit {
     'The GALLERY API web service appears to be experiencing technical difficulties.';
   titleText = 'Gallery';
   topbarTextBase = 'Gallery';
+  appTitle = 'Gallery';
   exhibitId = '';
   exhibit: Exhibit;
   collection: Collection;
@@ -206,7 +207,13 @@ export class HomeAppComponent implements OnDestroy, OnInit {
     this.theme$ = this.authQuery.userTheme$;
     this.hideTopbar = this.inIframe();
     // Set the display settings from config file
-    this.topbarTextBase = this.settingsService.settings.AppTopBarText;
+    // ComnSettingsService.settings is untyped, so the keys read here are typed once
+    const { AppTitle, AppTopBarText } = this.settingsService.settings as {
+      AppTitle?: string;
+      AppTopBarText?: string;
+    };
+    this.appTitle = AppTitle || this.appTitle;
+    this.topbarTextBase = AppTopBarText;
     this.titleText = this.topbarTextBase;
   }
 
@@ -381,8 +388,7 @@ export class HomeAppComponent implements OnDestroy, OnInit {
   // An open exhibit names the top bar, as Blueprint does for an open MSEL; otherwise it shows AppTopBarText.
   setTitleText(exhibit: Exhibit | undefined) {
     if (this.exhibitId && exhibit?.id === this.exhibitId && exhibit.name) {
-      const appTitle = this.settingsService.settings.AppTitle || 'Gallery';
-      this.titleText = appTitle + ' - ' + exhibit.name;
+      this.titleText = this.appTitle + ' - ' + exhibit.name;
     } else {
       this.titleText = this.topbarTextBase;
     }
