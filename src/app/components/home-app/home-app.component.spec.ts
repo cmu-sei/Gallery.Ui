@@ -346,6 +346,24 @@ describe('HomeAppComponent', () => {
     });
 
     /**
+     * Verifies: when the open exhibit leaves the store (as a SignalR delete removes it), its name leaves the top bar.
+     * Interacts with: real ExhibitStore and ExhibitQuery.selectActive, TopbarStubComponent title input.
+     * Data: ?exhibit=x1&section=wall; x1 removed from the store.
+     */
+    it('drops the name of an exhibit that is removed', async () => {
+      const { stub, fixture } = await renderHome(
+        { system: [SystemPermission.ViewExhibits] },
+        { exhibit: 'x1', section: 'wall' },
+      );
+      expect(topbarTitle(stub)).toBe('Gallery - Drill');
+
+      TestBed.inject(ExhibitStore).remove('x1');
+      fixture.detectChanges();
+
+      expect(topbarTitle(stub)).toBe('Gallery - Exercise Information Sharing');
+    });
+
+    /**
      * Verifies: going back to the exhibit list puts AppTopBarText back in the top bar.
      * Interacts with: the route subscription in startup(), TopbarStubComponent title input.
      * Data: ?exhibit=x1&section=wall, then no query params.

@@ -330,9 +330,10 @@ export class HomeAppComponent implements OnDestroy, OnInit {
     (this.exhibitQuery.selectActive() as Observable<Exhibit>)
       .pipe(takeUntil(this.unsubscribe$))
       .subscribe((exhibit) => {
+        // also when the open exhibit leaves the store (e.g. deleted), so its name doesn't stay in the top bar
+        this.setTitleText(exhibit);
         if (exhibit && exhibit.id) {
           this.exhibit = exhibit;
-          this.setTitleText(exhibit);
           // only handle the changing of move or inject if they are both defined and have actually changed
           const inIntialState =
             this.currentMove === -1 || this.currentInject === -1;
