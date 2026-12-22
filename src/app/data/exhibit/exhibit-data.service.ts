@@ -225,6 +225,7 @@ export class ExhibitDataService {
       )
       .subscribe({
         next: (s) => {
+          this.setAsDates(s);
           this.exhibitStore.upsert(s.id, { ...s });
         },
         error: () => {
@@ -259,6 +260,7 @@ export class ExhibitDataService {
         take(1),
       )
       .subscribe((s) => {
+        this.setAsDates(s);
         this.exhibitStore.add(s);
       });
   }
@@ -281,6 +283,7 @@ export class ExhibitDataService {
       )
       .subscribe({
         next: (s) => {
+          this.setAsDates(s);
           this.exhibitStore.add(s);
         },
         error: () => {
@@ -368,6 +371,7 @@ export class ExhibitDataService {
   }
 
   updateStore(exhibit: Exhibit) {
+    this.setAsDates(exhibit);
     this.exhibitStore.upsert(exhibit.id, exhibit);
   }
 

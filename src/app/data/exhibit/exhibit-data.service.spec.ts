@@ -8,6 +8,8 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom, of, Subject, throwError } from 'rxjs';
 import {
+  CollectionPermission,
+  CollectionPermissionClaim,
   CollectionPermissionsService,
   CollectionService,
   Exhibit,
@@ -61,6 +63,7 @@ function setup(
     api?: ApiStub<ExhibitService>;
     queryParams?: Record<string, string>;
     exhibitClaims?: ExhibitPermissionClaim[];
+    collectionClaims?: CollectionPermissionClaim[];
   } = {},
 ) {
   const navigate = vi.fn(() => Promise.resolve(true));
@@ -88,7 +91,9 @@ function setup(
       {
         provide: CollectionPermissionsService,
         useValue: {
-          getMyCollectionPermissions: vi.fn(() => of([])),
+          getMyCollectionPermissions: vi.fn(() =>
+            of(overrides.collectionClaims ?? []),
+          ),
         } satisfies ApiStub<CollectionPermissionsService>,
       },
       {
@@ -497,7 +502,7 @@ describe('ExhibitDataService', () => {
 
   describe('uploadJson()', () => {
     /**
-     * Verifies: an upload stores the imported exhibit and clears loading, and fetches the collection it created.
+     * Verifies: an upload stores the imported exhibit and clears loading, and fetches the collection it created with the user's permissions on it.
      * Interacts with: ExhibitService.uploadJsonFiles, real ExhibitQuery, CollectionService.getCollection, real CollectionQuery.
      * Data: one row with an empty store (a new import) and one with the uploaded exhibit already stored (a re-import); the response renames it 'New'.
      */
@@ -509,7 +514,15 @@ describe('ExhibitDataService', () => {
       (_case, alreadyStored) => {
         const response = new Subject<Exhibit>();
         const uploadJsonFiles = vi.fn(() => response);
-        const { service, store, query } = setup({ api: { uploadJsonFiles } });
+        const { service, store, query } = setup({
+          api: { uploadJsonFiles },
+          collectionClaims: [
+            {
+              collectionId: 'c1',
+              permissions: [CollectionPermission.ManageCollection],
+            },
+          ],
+        });
         store.set(alreadyStored ? [makeExhibit()] : []);
         const file = new File(['{}'], 'exhibit.json');
 
@@ -521,6 +534,9 @@ describe('ExhibitDataService', () => {
         expect(query.getAll().map((item) => item.name)).toEqual(['New']);
         expect(query.getValue().loading).toBe(false);
         expect(TestBed.inject(CollectionQuery).hasEntity('c1')).toBe(true);
+        expect(
+          TestBed.inject(PermissionDataService).canManageCollection('c1'),
+        ).toBe(true);
       },
     );
 
@@ -557,20 +573,20 @@ describe('ExhibitDataService', () => {
     {
       method: 'add()',
       api: () => ({
-        createExhibit: vi.fn(() => of(makeExhibit({ id: 'new' }))),
+        createExhibit: vi.fn(() => of(wireExhibit({ id: 'new' }))),
       }),
       run: (service) =>
         service.add({ name: 'Exercise One', collectionId: 'c1' }),
     },
     {
       method: 'copy()',
-      api: () => ({ copyExhibit: vi.fn(() => of(makeExhibit({ id: 'new' }))) }),
+      api: () => ({ copyExhibit: vi.fn(() => of(wireExhibit({ id: 'new' }))) }),
       run: (service) => service.copy('x1'),
     },
     {
       method: 'uploadJson()',
       api: () => ({
-        uploadJsonFiles: vi.fn(() => of(makeExhibit({ id: 'new' }))),
+        uploadJsonFiles: vi.fn(() => of(wireExhibit({ id: 'new' }))),
       }),
       run: (service) => service.uploadJson(new File(['{}'], 'x.json')),
     },
@@ -594,6 +610,8 @@ describe('ExhibitDataService', () => {
 
     expect(couldManage[0]).toBe(true);
     expect(query.getValue().loading).toBe(false);
+    // Download formats the date
+    expect(query.getEntity('new').dateCreated).toBeInstanceOf(Date);
   });
 
   /**
