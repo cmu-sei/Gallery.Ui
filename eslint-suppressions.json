@@ -1155,9 +1155,6 @@
   },
   "src/app/data/collection/collection-data.service.ts": {
     "@typescript-eslint/no-deprecated": {
-      "count": 2
-    },
-    "@typescript-eslint/no-explicit-any": {
       "count": 1
     },
     "@typescript-eslint/no-floating-promises": {
@@ -1167,7 +1164,7 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 2
+      "count": 1
     },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 2
@@ -1206,9 +1203,6 @@
     "@typescript-eslint/no-deprecated": {
       "count": 4
     },
-    "@typescript-eslint/no-explicit-any": {
-      "count": 1
-    },
     "@typescript-eslint/no-floating-promises": {
       "count": 2
     },
@@ -1216,7 +1210,7 @@
       "count": 1
     },
     "@typescript-eslint/no-unsafe-argument": {
-      "count": 2
+      "count": 1
     },
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 2
@@ -1225,7 +1219,7 @@
       "count": 2
     },
     "@typescript-eslint/no-unused-vars": {
-      "count": 5
+      "count": 3
     }
   },
   "src/app/data/exhibit/exhibit-membership-data.service.ts": {
@@ -1256,7 +1250,7 @@
   },
   "src/app/data/permission/permission-data.service.ts": {
     "@typescript-eslint/no-unused-vars": {
-      "count": 3
+      "count": 2
     },
     "@typescript-eslint/prefer-optional-chain": {
       "count": 2

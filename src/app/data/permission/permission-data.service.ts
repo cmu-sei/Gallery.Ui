@@ -2,8 +2,8 @@
 // Released under a MIT (SEI)-style license. See LICENSE.md in the collection root for license information.
 
 import { Injectable, inject } from '@angular/core';
-import { BehaviorSubject, combineLatest, Observable } from 'rxjs';
-import { map, tap, take } from 'rxjs/operators';
+import { BehaviorSubject, combineLatest, forkJoin, Observable, of } from 'rxjs';
+import { catchError, map, tap, take } from 'rxjs/operators';
 import {
   ExhibitPermission,
   ExhibitPermissionClaim,
@@ -49,18 +49,6 @@ export class PermissionDataService {
     return this._permissions.includes(permission);
   }
 
-  shouldLoadAllCollections(): boolean {
-    const allCollectionPermissions = [
-      SystemPermission.ViewCollections,
-      SystemPermission.EditCollections,
-      SystemPermission.ManageCollections,
-      SystemPermission.ViewExhibits,
-      SystemPermission.EditExhibits,
-      SystemPermission.ManageExhibits,
-    ];
-    return this._permissions.some((p) => allCollectionPermissions.includes(p));
-  }
-
   canViewAdministration() {
     const adminPermissions = [
       SystemPermission.ViewCollections,
@@ -93,6 +81,21 @@ export class PermissionDataService {
     return this.collectionPermissionsService.getMyCollectionPermissions().pipe(
       take(1),
       tap((x) => (this._collectionPermissions = x)),
+    );
+  }
+
+  /**
+   * Reloads the current user's exhibit and collection permissions, then emits the item.
+   * Creating an item gives its creator permissions on it, so the item's buttons
+   * need these before it is shown. A failed reload still emits the item.
+   */
+  refreshItemPermissions<T>(item: T): Observable<T> {
+    return forkJoin([
+      this.loadExhibitPermissions(),
+      this.loadCollectionPermissions(),
+    ]).pipe(
+      map(() => item),
+      catchError(() => of(item)),
     );
   }
 

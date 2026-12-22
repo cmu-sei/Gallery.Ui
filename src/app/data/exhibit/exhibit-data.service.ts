@@ -8,10 +8,12 @@ import { UntypedFormControl } from '@angular/forms';
 import { PageEvent } from '@angular/material/paginator';
 import { Router, ActivatedRoute } from '@angular/router';
 import { Exhibit, ExhibitService, ItemStatus } from 'src/app/generated/api';
-import { map, take, tap } from 'rxjs/operators';
-import { BehaviorSubject, Observable, combineLatest, Subject } from 'rxjs';
+import { concatMap, map, switchMap, take, tap } from 'rxjs/operators';
+import { BehaviorSubject, Observable, combineLatest, of, Subject } from 'rxjs';
 import { HttpEventType, HttpResponse } from '@angular/common/http';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { CollectionDataService } from '../collection/collection-data.service';
+import { PermissionDataService } from '../permission/permission-data.service';
 
 @Injectable({
   providedIn: 'root',
@@ -20,6 +22,8 @@ export class ExhibitDataService {
   private exhibitStore = inject(ExhibitStore);
   private exhibitQuery = inject(ExhibitQuery);
   private exhibitService = inject(ExhibitService);
+  private collectionDataService = inject(CollectionDataService);
+  private permissionDataService = inject(PermissionDataService);
   private snackBar = inject(MatSnackBar);
   private router = inject(Router);
   private activatedRoute = inject(ActivatedRoute);
@@ -245,6 +249,7 @@ export class ExhibitDataService {
     this.exhibitService
       .createExhibit(exhibit)
       .pipe(
+        switchMap((s) => this.permissionDataService.refreshItemPermissions(s)),
         tap(() => {
           this.exhibitStore.setLoading(false);
         }),
@@ -260,6 +265,7 @@ export class ExhibitDataService {
     this.exhibitService
       .copyExhibit(id)
       .pipe(
+        switchMap((s) => this.permissionDataService.refreshItemPermissions(s)),
         tap(() => {
           this.exhibitStore.setLoading(false);
         }),
@@ -303,13 +309,32 @@ export class ExhibitDataService {
     return this.exhibitService.downloadJson(id);
   }
 
-  uploadJson(file: File, observe: any, reportProgress: boolean) {
+  uploadJson(file: File, observe: 'events', reportProgress: boolean) {
     this.exhibitStore.setLoading(true);
     this.exhibitService
       .uploadJsonFiles(file, observe, reportProgress)
+      .pipe(
+        concatMap((event) =>
+          event instanceof HttpResponse
+            ? this.permissionDataService.refreshItemPermissions(event)
+            : of(event),
+        ),
+      )
       .subscribe({
-        next: (exhibit) => {
-          this.exhibitStore.upsert(exhibit.id, exhibit);
+        next: (event) => {
+          if (event.type === HttpEventType.UploadProgress) {
+            this.uploadProgress.next(
+              Math.round((100 * event.loaded) / event.total),
+            );
+          } else if (event instanceof HttpResponse) {
+            this.uploadProgress.next(0);
+            const exhibit = event.body;
+            this.setAsDates(exhibit);
+            this.exhibitStore.upsert(exhibit.id, exhibit);
+            this.exhibitStore.setLoading(false);
+            // The import also created the exhibit's collection.
+            this.collectionDataService.loadById(exhibit.collectionId);
+          }
         },
         error: (err) => {
           this.exhibitStore.setLoading(false);

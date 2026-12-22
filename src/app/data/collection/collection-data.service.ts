@@ -11,6 +11,7 @@ import { Collection, CollectionService } from 'src/app/generated/api';
 import { catchError, map, switchMap, take, tap } from 'rxjs/operators';
 import { BehaviorSubject, Observable, combineLatest, of, Subject } from 'rxjs';
 import { PermissionDataService } from '../permission/permission-data.service';
+import { HttpEventType, HttpResponse } from '@angular/common/http';
 import { MatSnackBar } from '@angular/material/snack-bar';
 
 @Injectable({
@@ -230,15 +231,24 @@ export class CollectionDataService {
     return this.collectionService.downloadJson(id);
   }
 
-  uploadJson(file: File, observe: any, reportProgress: boolean) {
+  uploadJson(file: File, observe: 'events', reportProgress: boolean) {
     this.collectionStore.setLoading(true);
     this.collectionService
       .uploadJsonFiles(file, observe, reportProgress)
-      .subscribe(
-        (collection) => {
-          this.collectionStore.upsert(collection.id, collection);
+      .subscribe({
+        next: (event) => {
+          if (event.type === HttpEventType.UploadProgress) {
+            this.uploadProgress.next(
+              Math.round((100 * event.loaded) / event.total),
+            );
+          } else if (event instanceof HttpResponse) {
+            this.uploadProgress.next(0);
+            const collection = event.body;
+            this.collectionStore.upsert(collection.id, collection);
+            this.collectionStore.setLoading(false);
+          }
         },
-        (err) => {
+        error: (err) => {
           this.collectionStore.setLoading(false);
           this.uploadProgress.next(0);
           const message =
@@ -247,7 +257,7 @@ export class CollectionDataService {
             'The uploaded file could not be processed.';
           this.snackBar.open(message, 'OK', { duration: 5000 });
         },
-      );
+      });
   }
   setActive(id: string) {
     this.collectionStore.setActive(id);

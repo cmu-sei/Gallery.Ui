@@ -313,7 +313,7 @@ describe('CollectionDataService', () => {
     ];
 
     /**
-     * Verifies: an upload in 'events' mode (the only mode the app uses) stores nothing, leaves loading set and never reports progress (current behavior).
+     * Verifies: an upload reports progress as a percentage, then stores the imported collection and clears loading.
      * Interacts with: CollectionService.uploadJsonFiles (Sent, UploadProgress, Response events), real CollectionQuery, uploadProgress.
      * Data: one row with an empty store (a new import) and one with the uploaded collection already stored (a re-import); the Response body renames it 'New'.
      */
@@ -321,23 +321,22 @@ describe('CollectionDataService', () => {
       ['a new import', false],
       ['a re-import', true],
     ])(
-      'stores nothing and leaves loading set for %s',
+      'stores the collection and clears loading for %s',
       (_case, alreadyStored) => {
         const uploadJsonFiles = vi.fn(() =>
           of(...uploadEvents(makeCollection({ name: 'New' }))),
         );
         const { service, store, query } = setup({ api: { uploadJsonFiles } });
-        const stored = alreadyStored ? [makeCollection()] : [];
-        store.set(stored);
+        store.set(alreadyStored ? [makeCollection()] : []);
         const progress = recordEmissions(service.uploadProgress);
         const file = new File(['{}'], 'collection.json');
 
         service.uploadJson(file, 'events', true);
 
         expect(uploadJsonFiles).toHaveBeenCalledWith(file, 'events', true);
-        expect(query.getAll()).toEqual(stored);
-        expect(query.getValue().loading).toBe(true);
-        expect(progress).toEqual([]);
+        expect(query.getAll().map((item) => item.name)).toEqual(['New']);
+        expect(query.getValue().loading).toBe(false);
+        expect(progress).toEqual([50, 0]);
       },
     );
 
