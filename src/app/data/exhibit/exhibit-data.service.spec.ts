@@ -6,7 +6,7 @@ import { Injector, runInInjectionContext } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { firstValueFrom, of, Subject, throwError } from 'rxjs';
+import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
 import {
   CollectionPermission,
   CollectionPermissionClaim,
@@ -63,6 +63,8 @@ function setup(
     api?: ApiStub<ExhibitService>;
     queryParams?: Record<string, string>;
     exhibitClaims?: ExhibitPermissionClaim[];
+    // the claims arrive when this emits, or at once
+    claimsAfter?: Observable<void>;
     collectionClaims?: CollectionPermissionClaim[];
   } = {},
 ) {
@@ -84,7 +86,9 @@ function setup(
         provide: ExhibitPermissionsService,
         useValue: {
           getMyExhibitPermissions: vi.fn(() =>
-            of(overrides.exhibitClaims ?? []),
+            (overrides.claimsAfter ?? of(undefined)).pipe(
+              map(() => overrides.exhibitClaims ?? []),
+            ),
           ),
         } satisfies ApiStub<ExhibitPermissionsService>,
       },
@@ -591,8 +595,10 @@ describe('ExhibitDataService', () => {
       run: (service) => service.uploadJson(new File(['{}'], 'x.json')),
     },
   ])('$method stores the item with its permissions loaded', ({ api, run }) => {
+    const claims = new Subject<void>();
     const { service, query } = setup({
       api: api(),
+      claimsAfter: claims,
       exhibitClaims: [
         { exhibitId: 'new', permissions: [ExhibitPermission.ManageExhibit] },
       ],
@@ -607,6 +613,8 @@ describe('ExhibitDataService', () => {
     expect(permissions.canManageExhibit('new')).toBe(false);
 
     run(service);
+    expect(query.hasEntity('new')).toBe(false);
+    claims.next();
 
     expect(couldManage[0]).toBe(true);
     expect(query.getValue().loading).toBe(false);

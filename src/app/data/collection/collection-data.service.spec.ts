@@ -6,7 +6,7 @@ import { Injector, runInInjectionContext } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { firstValueFrom, of, Subject, throwError } from 'rxjs';
+import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
 import { filter, map } from 'rxjs/operators';
 import {
   Collection,
@@ -44,6 +44,8 @@ function setup(
     api?: ApiStub<CollectionService>;
     queryParams?: Record<string, string>;
     collectionClaims?: CollectionPermissionClaim[];
+    // the claims arrive when this emits, or at once
+    claimsAfter?: Observable<void>;
   } = {},
 ) {
   const navigate = vi.fn(() => Promise.resolve(true));
@@ -64,7 +66,9 @@ function setup(
         provide: CollectionPermissionsService,
         useValue: {
           getMyCollectionPermissions: vi.fn(() =>
-            of(overrides.collectionClaims ?? []),
+            (overrides.claimsAfter ?? of(undefined)).pipe(
+              map(() => overrides.collectionClaims ?? []),
+            ),
           ),
         } satisfies ApiStub<CollectionPermissionsService>,
       },
@@ -406,8 +410,10 @@ describe('CollectionDataService', () => {
       run: (service) => service.uploadJson(new File(['{}'], 'x.json')),
     },
   ])('$method stores the item with its permissions loaded', ({ api, run }) => {
+    const claims = new Subject<void>();
     const { service, query } = setup({
       api: api(),
+      claimsAfter: claims,
       collectionClaims: [
         {
           collectionId: 'new',
@@ -425,6 +431,8 @@ describe('CollectionDataService', () => {
     expect(permissions.canManageCollection('new')).toBe(false);
 
     run(service);
+    expect(query.hasEntity('new')).toBe(false);
+    claims.next();
 
     expect(couldManage[0]).toBe(true);
     expect(query.getValue().loading).toBe(false);
