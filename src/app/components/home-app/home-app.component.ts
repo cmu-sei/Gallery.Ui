@@ -168,6 +168,8 @@ export class HomeAppComponent implements OnDestroy, OnInit {
   apiMessage =
     'The GALLERY API web service appears to be experiencing technical difficulties.';
   titleText = 'Gallery';
+  topbarTextBase = 'Gallery';
+  appTitle = 'Gallery';
   exhibitId = '';
   exhibit: Exhibit;
   collection: Collection;
@@ -205,7 +207,14 @@ export class HomeAppComponent implements OnDestroy, OnInit {
     this.theme$ = this.authQuery.userTheme$;
     this.hideTopbar = this.inIframe();
     // Set the display settings from config file
-    this.titleText = this.settingsService.settings.AppTopBarText;
+    // ComnSettingsService.settings is untyped, so the keys read here are typed once
+    const { AppTitle, AppTopBarText } = this.settingsService.settings as {
+      AppTitle?: string;
+      AppTopBarText?: string;
+    };
+    this.appTitle = AppTitle || this.appTitle;
+    this.topbarTextBase = AppTopBarText;
+    this.titleText = this.topbarTextBase;
   }
 
   ngOnInit() {
@@ -240,6 +249,8 @@ export class HomeAppComponent implements OnDestroy, OnInit {
         const exhibitId = params.get('exhibit');
         if (exhibitId) {
           this.exhibitId = exhibitId;
+          // until this exhibit loads, the top bar must not keep the name of the one open before it
+          this.setTitleText(this.exhibitQuery.getEntity(exhibitId));
           this.exhibitDataService.loadById(exhibitId);
           this.exhibitDataService.setActive(exhibitId);
           this.uiDataService.setExhibit(exhibitId);
@@ -256,6 +267,7 @@ export class HomeAppComponent implements OnDestroy, OnInit {
           this.loadExhibitData();
         } else {
           this.exhibitId = '';
+          this.titleText = this.topbarTextBase;
           this.exhibitDataService.setActive('');
           this.collectionDataService.setActive('');
           this.exhibitDataService.loadMine();
@@ -325,6 +337,8 @@ export class HomeAppComponent implements OnDestroy, OnInit {
     (this.exhibitQuery.selectActive() as Observable<Exhibit>)
       .pipe(takeUntil(this.unsubscribe$))
       .subscribe((exhibit) => {
+        // also when the open exhibit leaves the store (e.g. deleted), so its name doesn't stay in the top bar
+        this.setTitleText(exhibit);
         if (exhibit && exhibit.id) {
           this.exhibit = exhibit;
           // only handle the changing of move or inject if they are both defined and have actually changed
@@ -369,6 +383,15 @@ export class HomeAppComponent implements OnDestroy, OnInit {
         console.log(err);
       });
     this.filterString = '';
+  }
+
+  // An open exhibit names the top bar, as Blueprint does for an open MSEL; otherwise it shows AppTopBarText.
+  setTitleText(exhibit: Exhibit | undefined) {
+    if (this.exhibitId && exhibit?.id === this.exhibitId && exhibit.name) {
+      this.titleText = this.appTitle + ' - ' + exhibit.name;
+    } else {
+      this.titleText = this.topbarTextBase;
+    }
   }
 
   setMyTeam() {
