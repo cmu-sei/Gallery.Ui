@@ -134,7 +134,6 @@ export class AdminCollectionsComponent implements OnDestroy, AfterViewInit {
   filterString = '';
   private unsubscribe$ = new Subject();
   isBusy = false;
-  uploadProgress = 0;
   readonly jsonInput = viewChild<ElementRef<HTMLInputElement>>('jsonInput');
   readonly matSort = viewChild(MatSort);
   readonly paginator = viewChild(MatPaginator);
@@ -305,9 +304,8 @@ export class AdminCollectionsComponent implements OnDestroy, AfterViewInit {
       this.isBusy = false;
       return;
     }
-    this.uploadProgress = 0;
     this.isBusy = true;
-    this.collectionDataService.uploadJson(file, 'events', true);
+    this.collectionDataService.uploadJson(file);
     this.jsonInput().nativeElement.value = null;
   }
 

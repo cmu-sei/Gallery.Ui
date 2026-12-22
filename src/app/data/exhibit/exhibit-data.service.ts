@@ -8,9 +8,8 @@ import { UntypedFormControl } from '@angular/forms';
 import { PageEvent } from '@angular/material/paginator';
 import { Router, ActivatedRoute } from '@angular/router';
 import { Exhibit, ExhibitService, ItemStatus } from 'src/app/generated/api';
-import { concatMap, map, switchMap, take, tap } from 'rxjs/operators';
-import { BehaviorSubject, Observable, combineLatest, of, Subject } from 'rxjs';
-import { HttpEventType, HttpResponse } from '@angular/common/http';
+import { map, switchMap, take, tap } from 'rxjs/operators';
+import { BehaviorSubject, Observable, combineLatest } from 'rxjs';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { CollectionDataService } from '../collection/collection-data.service';
 import { PermissionDataService } from '../permission/permission-data.service';
@@ -41,7 +40,6 @@ export class ExhibitDataService {
   readonly pageEvent = new BehaviorSubject<PageEvent>(this._pageEvent);
   private pageSize: Observable<number>;
   private pageIndex: Observable<number>;
-  public uploadProgress = new Subject<number>();
 
   constructor() {
     const activatedRoute = this.activatedRoute;
@@ -249,7 +247,12 @@ export class ExhibitDataService {
     this.exhibitService
       .createExhibit(exhibit)
       .pipe(
-        switchMap((s) => this.permissionDataService.refreshItemPermissions(s)),
+        switchMap((s) =>
+          this.permissionDataService.emitAfterLoading(
+            s,
+            this.permissionDataService.loadExhibitPermissions(),
+          ),
+        ),
         tap(() => {
           this.exhibitStore.setLoading(false);
         }),
@@ -265,7 +268,12 @@ export class ExhibitDataService {
     this.exhibitService
       .copyExhibit(id)
       .pipe(
-        switchMap((s) => this.permissionDataService.refreshItemPermissions(s)),
+        switchMap((s) =>
+          this.permissionDataService.emitAfterLoading(
+            s,
+            this.permissionDataService.loadExhibitPermissions(),
+          ),
+        ),
         tap(() => {
           this.exhibitStore.setLoading(false);
         }),
@@ -309,36 +317,29 @@ export class ExhibitDataService {
     return this.exhibitService.downloadJson(id);
   }
 
-  uploadJson(file: File, observe: 'events', reportProgress: boolean) {
+  uploadJson(file: File) {
     this.exhibitStore.setLoading(true);
     this.exhibitService
-      .uploadJsonFiles(file, observe, reportProgress)
+      .uploadJsonFiles(file)
       .pipe(
-        concatMap((event) =>
-          event instanceof HttpResponse
-            ? this.permissionDataService.refreshItemPermissions(event)
-            : of(event),
+        switchMap((s) =>
+          this.permissionDataService.emitAfterLoading(
+            s,
+            this.permissionDataService.loadExhibitPermissions(),
+            this.permissionDataService.loadCollectionPermissions(),
+          ),
         ),
       )
       .subscribe({
-        next: (event) => {
-          if (event.type === HttpEventType.UploadProgress) {
-            this.uploadProgress.next(
-              Math.round((100 * event.loaded) / event.total),
-            );
-          } else if (event instanceof HttpResponse) {
-            this.uploadProgress.next(0);
-            const exhibit = event.body;
-            this.setAsDates(exhibit);
-            this.exhibitStore.upsert(exhibit.id, exhibit);
-            this.exhibitStore.setLoading(false);
-            // The import also created the exhibit's collection.
-            this.collectionDataService.loadById(exhibit.collectionId);
-          }
+        next: (exhibit) => {
+          this.setAsDates(exhibit);
+          this.exhibitStore.upsert(exhibit.id, exhibit);
+          this.exhibitStore.setLoading(false);
+          // The import also created the exhibit's collection.
+          this.collectionDataService.loadById(exhibit.collectionId);
         },
         error: (err) => {
           this.exhibitStore.setLoading(false);
-          this.uploadProgress.next(0);
           const message =
             err?.error?.detail ||
             err?.error?.title ||

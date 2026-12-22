@@ -154,7 +154,6 @@ export class AdminExhibitsComponent implements OnDestroy {
   filterString = '';
   private unsubscribe$ = new Subject();
   isBusy = false;
-  uploadProgress = 0;
   canManageExpandedExhibit = false;
   readonly jsonInput = viewChild<ElementRef<HTMLInputElement>>('jsonInput');
   @ViewChild(MatSort) set matSortRef(ms: MatSort) {
@@ -398,11 +397,10 @@ export class AdminExhibitsComponent implements OnDestroy {
       this.isBusy = false;
       return;
     }
-    this.uploadProgress = 0;
     this.isBusy = true;
     this.collectionDataService.setActive('');
     this.exhibitList = [];
-    this.exhibitDataService.uploadJson(file, 'events', true);
+    this.exhibitDataService.uploadJson(file);
     this.jsonInput().nativeElement.value = null;
   }
 

@@ -142,16 +142,22 @@ describe('PermissionDataService', () => {
     });
 
     /**
-     * Verifies: refreshItemPermissions() emits the item only once both claim sets are reloaded, so its gates are already right.
+     * Verifies: emitAfterLoading() emits the item only once every given load is done, so its gates are already right.
      * Interacts with: the exhibit and collection permission endpoints, held open with Subjects.
      * Data: the exhibit claims grant EditExhibit on the new item.
      */
-    it('refreshItemPermissions() emits the item after both claim sets', () => {
+    it('emitAfterLoading() emits the item after both claim sets', () => {
       const first = new Subject<ExhibitPermissionClaim[]>();
       const second = new Subject<CollectionPermissionClaim[]>();
       const service = refreshingService(first, second);
       const item = { id: 'new' };
-      const emitted = recordEmissions(service.refreshItemPermissions(item));
+      const emitted = recordEmissions(
+        service.emitAfterLoading(
+          item,
+          service.loadExhibitPermissions(),
+          service.loadCollectionPermissions(),
+        ),
+      );
 
       first.next([
         { exhibitId: 'new', permissions: [ExhibitPermission.EditExhibit] },
@@ -164,20 +170,32 @@ describe('PermissionDataService', () => {
     });
 
     /**
-     * Verifies: refreshItemPermissions() still emits the item when a reload fails, so a created item is always shown.
+     * Verifies: emitAfterLoading() still emits the item when one load fails, and the other load's claims still arrive.
      * Interacts with: the exhibit permission endpoint, which fails.
      * Data: the exhibit endpoint throws, the collection endpoint answers.
      */
-    it('refreshItemPermissions() emits the item when a reload fails', () => {
+    it('emitAfterLoading() emits the item and keeps the other claims when a load fails', () => {
       const service = refreshingService(
         throwError(() => new Error('500')),
-        of<CollectionPermissionClaim[]>([]),
+        of<CollectionPermissionClaim[]>([
+          {
+            collectionId: 'new',
+            permissions: [CollectionPermission.EditCollection],
+          },
+        ]),
       );
       const item = { id: 'new' };
 
-      expect(recordEmissions(service.refreshItemPermissions(item))).toEqual([
-        item,
-      ]);
+      expect(
+        recordEmissions(
+          service.emitAfterLoading(
+            item,
+            service.loadExhibitPermissions(),
+            service.loadCollectionPermissions(),
+          ),
+        ),
+      ).toEqual([item]);
+      expect(service.canEditCollection('new')).toBe(true);
     });
   });
 

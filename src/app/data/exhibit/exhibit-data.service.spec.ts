@@ -5,7 +5,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Injector, runInInjectionContext } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router } from '@angular/router';
-import { HttpEvent, HttpEventType, HttpResponse } from '@angular/common/http';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom, of, Subject, throwError } from 'rxjs';
 import {
@@ -62,7 +61,6 @@ function setup(
     api?: ApiStub<ExhibitService>;
     queryParams?: Record<string, string>;
     exhibitClaims?: ExhibitPermissionClaim[];
-    getCollection?: ApiStub<CollectionService>['getCollection'];
   } = {},
 ) {
   const navigate = vi.fn(() => Promise.resolve(true));
@@ -102,9 +100,7 @@ function setup(
       {
         provide: CollectionService,
         useValue: {
-          getCollection:
-            overrides.getCollection ??
-            vi.fn((id: string) => of({ id, name: 'Imported' })),
+          getCollection: vi.fn((id: string) => of({ id, name: 'Imported' })),
         } satisfies ApiStub<CollectionService>,
       },
     ]),
@@ -500,18 +496,10 @@ describe('ExhibitDataService', () => {
   });
 
   describe('uploadJson()', () => {
-    // What uploadJsonFiles emits when called the way admin-exhibits.component.ts:323
-    // calls uploadJson(file, 'events', true): one HttpEvent per stage.
-    const uploadEvents = (body: Exhibit): HttpEvent<Exhibit>[] => [
-      { type: HttpEventType.Sent },
-      { type: HttpEventType.UploadProgress, loaded: 50, total: 100 },
-      new HttpResponse({ body, status: 200 }),
-    ];
-
     /**
-     * Verifies: an upload reports progress as a percentage, then stores the imported exhibit and clears loading, and fetches the collection it created.
-     * Interacts with: ExhibitService.uploadJsonFiles (Sent, UploadProgress, Response events), real ExhibitQuery, uploadProgress, CollectionService.getCollection, real CollectionQuery.
-     * Data: one row with an empty store (a new import) and one with the uploaded exhibit already stored (a re-import); the Response body renames it 'New'.
+     * Verifies: an upload stores the imported exhibit and clears loading, and fetches the collection it created.
+     * Interacts with: ExhibitService.uploadJsonFiles, real ExhibitQuery, CollectionService.getCollection, real CollectionQuery.
+     * Data: one row with an empty store (a new import) and one with the uploaded exhibit already stored (a re-import); the response renames it 'New'.
      */
     it.each([
       ['a new import', false],
@@ -519,27 +507,26 @@ describe('ExhibitDataService', () => {
     ])(
       'stores the exhibit and clears loading for %s',
       (_case, alreadyStored) => {
-        const uploadJsonFiles = vi.fn(() =>
-          of(...uploadEvents(makeExhibit({ name: 'New' }))),
-        );
+        const response = new Subject<Exhibit>();
+        const uploadJsonFiles = vi.fn(() => response);
         const { service, store, query } = setup({ api: { uploadJsonFiles } });
         store.set(alreadyStored ? [makeExhibit()] : []);
-        const progress = recordEmissions(service.uploadProgress);
         const file = new File(['{}'], 'exhibit.json');
 
-        service.uploadJson(file, 'events', true);
+        service.uploadJson(file);
+        expect(query.getValue().loading).toBe(true);
+        response.next(makeExhibit({ name: 'New' }));
 
-        expect(uploadJsonFiles).toHaveBeenCalledWith(file, 'events', true);
+        expect(uploadJsonFiles).toHaveBeenCalledWith(file);
         expect(query.getAll().map((item) => item.name)).toEqual(['New']);
         expect(query.getValue().loading).toBe(false);
-        expect(progress).toEqual([50, 0]);
         expect(TestBed.inject(CollectionQuery).hasEntity('c1')).toBe(true);
       },
     );
 
     /**
-     * Verifies: a failed upload clears loading, resets progress to 0, and shows the problem title when there is no detail.
-     * Interacts with: ExhibitService.uploadJsonFiles (throws), MatSnackBar.open, uploadProgress.
+     * Verifies: a failed upload clears loading, and shows the problem title when there is no detail.
+     * Interacts with: ExhibitService.uploadJsonFiles (throws), MatSnackBar.open.
      * Data: an error body with only a title.
      */
     it('reports a failed upload', () => {
@@ -547,12 +534,10 @@ describe('ExhibitDataService', () => {
         throwError(() => ({ error: { title: 'Bad Request' } })),
       );
       const { service, query, open } = setup({ api: { uploadJsonFiles } });
-      const progress = recordEmissions(service.uploadProgress);
 
-      service.uploadJson(new File(['{}'], 'e.json'), 'events', true);
+      service.uploadJson(new File(['{}'], 'e.json'));
 
       expect(query.getValue().loading).toBe(false);
-      expect(progress).toEqual([0]);
       expect(open).toHaveBeenCalledWith('Bad Request', 'OK', {
         duration: 5000,
       });
@@ -585,14 +570,9 @@ describe('ExhibitDataService', () => {
     {
       method: 'uploadJson()',
       api: () => ({
-        uploadJsonFiles: vi.fn(() =>
-          of(
-            new HttpResponse({ status: 200, body: makeExhibit({ id: 'new' }) }),
-          ),
-        ),
+        uploadJsonFiles: vi.fn(() => of(makeExhibit({ id: 'new' }))),
       }),
-      run: (service) =>
-        service.uploadJson(new File(['{}'], 'x.json'), 'events', true),
+      run: (service) => service.uploadJson(new File(['{}'], 'x.json')),
     },
   ])('$method stores the item with its permissions loaded', ({ api, run }) => {
     const { service, query } = setup({

@@ -5,10 +5,18 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Injector, runInInjectionContext } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router } from '@angular/router';
-import { HttpEvent, HttpEventType, HttpResponse } from '@angular/common/http';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom, of, Subject, throwError } from 'rxjs';
-import { Collection, CollectionService } from 'src/app/generated/api';
+import { filter, map } from 'rxjs/operators';
+import {
+  Collection,
+  CollectionPermission,
+  CollectionPermissionClaim,
+  CollectionPermissionsService,
+  CollectionService,
+  SystemPermissionsService,
+} from 'src/app/generated/api';
+import { PermissionDataService } from '../permission/permission-data.service';
 import { CollectionDataService } from './collection-data.service';
 import { CollectionStore } from './collection.store';
 import { CollectionQuery } from './collection.query';
@@ -35,6 +43,7 @@ function setup(
   overrides: {
     api?: ApiStub<CollectionService>;
     queryParams?: Record<string, string>;
+    collectionClaims?: CollectionPermissionClaim[];
   } = {},
 ) {
   const navigate = vi.fn(() => Promise.resolve(true));
@@ -51,6 +60,20 @@ function setup(
       { provide: ActivatedRoute, useValue: route.route },
       { provide: Router, useValue: router },
       { provide: MatSnackBar, useValue: snackBar },
+      {
+        provide: CollectionPermissionsService,
+        useValue: {
+          getMyCollectionPermissions: vi.fn(() =>
+            of(overrides.collectionClaims ?? []),
+          ),
+        } satisfies ApiStub<CollectionPermissionsService>,
+      },
+      {
+        provide: SystemPermissionsService,
+        useValue: {
+          getMySystemPermissions: vi.fn(() => of([])),
+        } satisfies ApiStub<SystemPermissionsService>,
+      },
     ]),
   });
 
@@ -304,18 +327,10 @@ describe('CollectionDataService', () => {
   });
 
   describe('uploadJson()', () => {
-    // What uploadJsonFiles emits when called the way admin-collections.component.ts:225
-    // calls uploadJson(file, 'events', true): one HttpEvent per stage.
-    const uploadEvents = (body: Collection): HttpEvent<Collection>[] => [
-      { type: HttpEventType.Sent },
-      { type: HttpEventType.UploadProgress, loaded: 50, total: 100 },
-      new HttpResponse({ body, status: 200 }),
-    ];
-
     /**
-     * Verifies: an upload reports progress as a percentage, then stores the imported collection and clears loading.
-     * Interacts with: CollectionService.uploadJsonFiles (Sent, UploadProgress, Response events), real CollectionQuery, uploadProgress.
-     * Data: one row with an empty store (a new import) and one with the uploaded collection already stored (a re-import); the Response body renames it 'New'.
+     * Verifies: an upload stores the imported collection and clears loading.
+     * Interacts with: CollectionService.uploadJsonFiles, real CollectionQuery.
+     * Data: one row with an empty store (a new import) and one with the uploaded collection already stored (a re-import); the response renames it 'New'.
      */
     it.each([
       ['a new import', false],
@@ -323,26 +338,25 @@ describe('CollectionDataService', () => {
     ])(
       'stores the collection and clears loading for %s',
       (_case, alreadyStored) => {
-        const uploadJsonFiles = vi.fn(() =>
-          of(...uploadEvents(makeCollection({ name: 'New' }))),
-        );
+        const response = new Subject<Collection>();
+        const uploadJsonFiles = vi.fn(() => response);
         const { service, store, query } = setup({ api: { uploadJsonFiles } });
         store.set(alreadyStored ? [makeCollection()] : []);
-        const progress = recordEmissions(service.uploadProgress);
         const file = new File(['{}'], 'collection.json');
 
-        service.uploadJson(file, 'events', true);
+        service.uploadJson(file);
+        expect(query.getValue().loading).toBe(true);
+        response.next(makeCollection({ name: 'New' }));
 
-        expect(uploadJsonFiles).toHaveBeenCalledWith(file, 'events', true);
+        expect(uploadJsonFiles).toHaveBeenCalledWith(file);
         expect(query.getAll().map((item) => item.name)).toEqual(['New']);
         expect(query.getValue().loading).toBe(false);
-        expect(progress).toEqual([50, 0]);
       },
     );
 
     /**
-     * Verifies: a failed upload clears loading, resets the progress stream to 0, and shows the server's problem detail.
-     * Interacts with: CollectionService.uploadJsonFiles (throws), MatSnackBar.open, uploadProgress subject.
+     * Verifies: a failed upload clears loading, and shows the server's problem detail.
+     * Interacts with: CollectionService.uploadJsonFiles (throws), MatSnackBar.open.
      * Data: each row is an error body and the message it should produce.
      */
     it.each([
@@ -352,14 +366,68 @@ describe('CollectionDataService', () => {
     ])('reports upload failure %o as "%s"', (error, message) => {
       const uploadJsonFiles = vi.fn(() => throwError(() => ({ error })));
       const { service, query, open } = setup({ api: { uploadJsonFiles } });
-      const progress = recordEmissions(service.uploadProgress);
 
-      service.uploadJson(new File(['{}'], 'c.json'), 'events', true);
+      service.uploadJson(new File(['{}'], 'c.json'));
 
       expect(query.getValue().loading).toBe(false);
-      expect(progress).toEqual([0]);
       expect(open).toHaveBeenCalledWith(message, 'OK', { duration: 5000 });
     });
+  });
+
+  /**
+   * Verifies: a created, copied or uploaded collection enters the store only once its creator's permissions are loaded, so its buttons are enabled at once.
+   * Interacts with: the CollectionService endpoint of each row, the "my permissions" endpoints through the real PermissionDataService, CollectionQuery.
+   * Data: the user holds no claims at first; the reload grants ManageCollection on the new item 'new'.
+   */
+  it.each<{
+    method: string;
+    api: () => ApiStub<CollectionService>;
+    run: (service: CollectionDataService) => void;
+  }>([
+    {
+      method: 'add()',
+      api: () => ({
+        createCollection: vi.fn(() => of(makeCollection({ id: 'new' }))),
+      }),
+      run: (service) => service.add({ name: 'New' }),
+    },
+    {
+      method: 'copy()',
+      api: () => ({
+        copyCollection: vi.fn(() => of(makeCollection({ id: 'new' }))),
+      }),
+      run: (service) => service.copy('x1'),
+    },
+    {
+      method: 'uploadJson()',
+      api: () => ({
+        uploadJsonFiles: vi.fn(() => of(makeCollection({ id: 'new' }))),
+      }),
+      run: (service) => service.uploadJson(new File(['{}'], 'x.json')),
+    },
+  ])('$method stores the item with its permissions loaded', ({ api, run }) => {
+    const { service, query } = setup({
+      api: api(),
+      collectionClaims: [
+        {
+          collectionId: 'new',
+          permissions: [CollectionPermission.ManageCollection],
+        },
+      ],
+    });
+    const permissions = TestBed.inject(PermissionDataService);
+    const couldManage = recordEmissions(
+      query.selectAll().pipe(
+        filter((items) => items.some((item) => item.id === 'new')),
+        map(() => permissions.canManageCollection('new')),
+      ),
+    );
+    expect(permissions.canManageCollection('new')).toBe(false);
+
+    run(service);
+
+    expect(couldManage[0]).toBe(true);
+    expect(query.getValue().loading).toBe(false);
   });
 
   /**
@@ -494,7 +562,7 @@ describe('CollectionDataService error paths', () => {
   const fail = () => throwError(() => failure);
 
   /**
-   * Verifies: a failed loadById(), add() or updateCollection() leaves loading set (current behavior), while the error escapes to the global handler.
+   * Verifies: a failed add() or updateCollection() leaves loading set (current behavior), while the error escapes to the global handler.
    * Interacts with: the named CollectionService endpoint (fails), real store and query, captureUnhandledRxErrors.
    * Data: a store seeded with one entity, so loading starts false; each endpoint fails with a 500.
    */
@@ -505,11 +573,6 @@ describe('CollectionDataService error paths', () => {
       (s: CollectionDataService) => void,
     ]
   >([
-    [
-      'loadById()',
-      () => ({ getCollection: vi.fn(fail) }),
-      (s) => s.loadById('c1'),
-    ],
     [
       'add()',
       () => ({ createCollection: vi.fn(fail) }),
@@ -536,6 +599,26 @@ describe('CollectionDataService error paths', () => {
       expect(errors).toEqual([failure]);
     },
   );
+
+  /**
+   * Verifies: a failed loadById() clears loading and keeps the store, while the error escapes to the global handler.
+   * Interacts with: CollectionService.getCollection (fails), real store and query, captureUnhandledRxErrors.
+   * Data: a store seeded with one entity; the endpoint fails with a 500.
+   */
+  it('loadById() clears loading when the request fails', async () => {
+    const errors = captureUnhandledRxErrors();
+    const { service, store, query } = setup({
+      api: { getCollection: vi.fn(fail) },
+    });
+    store.set([makeCollection()]);
+
+    service.loadById('c1');
+    await flush();
+
+    expect(query.getValue().loading).toBe(false);
+    expect(query.getCount()).toBe(1);
+    expect(errors).toEqual([failure]);
+  });
 
   /**
    * Verifies: a failed delete() keeps the collection and never touches loading, and the error escapes to the global handler.
