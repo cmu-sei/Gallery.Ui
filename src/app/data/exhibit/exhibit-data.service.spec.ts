@@ -66,6 +66,7 @@ function setup(
     // the claims arrive when this emits, or at once
     claimsAfter?: Observable<void>;
     collectionClaims?: CollectionPermissionClaim[];
+    collectionClaimsAfter?: Observable<void>;
   } = {},
 ) {
   const navigate = vi.fn(() => Promise.resolve(true));
@@ -96,7 +97,9 @@ function setup(
         provide: CollectionPermissionsService,
         useValue: {
           getMyCollectionPermissions: vi.fn(() =>
-            of(overrides.collectionClaims ?? []),
+            (overrides.collectionClaimsAfter ?? of(undefined)).pipe(
+              map(() => overrides.collectionClaims ?? []),
+            ),
           ),
         } satisfies ApiStub<CollectionPermissionsService>,
       },
@@ -352,13 +355,16 @@ describe('ExhibitDataService', () => {
      * Data: store holds e1; the API returns e2.
      */
     it('upserts the fetched exhibit', () => {
-      const getExhibit = vi.fn(() => of(makeExhibit({ id: 'e2' })));
+      const getExhibit = vi.fn(() => of(wireExhibit({ id: 'e2' })));
       const { service, store, query } = setup({ api: { getExhibit } });
       store.set([makeExhibit()]);
 
       service.loadById('e2');
 
       expect(query.getAll().map((e) => e.id)).toEqual(['e1', 'e2']);
+      expect(query.getEntity('e2')?.dateCreated).toEqual(
+        new Date('2026-01-01T00:00:00Z'),
+      );
       expect(query.getValue().loading).toBe(false);
     });
 
@@ -434,7 +440,7 @@ describe('ExhibitDataService', () => {
    * Data: e1 advanced to move 2 by the server.
    */
   it('updateExhibit() stores the server response', () => {
-    const updateExhibit = vi.fn(() => of(makeExhibit({ currentMove: 2 })));
+    const updateExhibit = vi.fn(() => of(wireExhibit({ currentMove: 2 })));
     const { service, store, query } = setup({ api: { updateExhibit } });
     store.set([makeExhibit()]);
 
@@ -445,6 +451,9 @@ describe('ExhibitDataService', () => {
       expect.objectContaining({ currentMove: 1 }),
     );
     expect(query.getEntity('e1')?.currentMove).toBe(2);
+    expect(query.getEntity('e1')?.dateCreated).toEqual(
+      new Date('2026-01-01T00:00:00Z'),
+    );
   });
 
   /**
@@ -517,13 +526,18 @@ describe('ExhibitDataService', () => {
       'stores the exhibit and clears loading for %s',
       (_case, alreadyStored) => {
         const response = new Subject<Exhibit>();
+        const collectionClaims = new Subject<void>();
         const uploadJsonFiles = vi.fn(() => response);
         const { service, store, query } = setup({
           api: { uploadJsonFiles },
+          collectionClaimsAfter: collectionClaims,
           collectionClaims: [
             {
               collectionId: 'c1',
-              permissions: [CollectionPermission.ManageCollection],
+              permissions: [
+                CollectionPermission.EditCollection,
+                CollectionPermission.ManageCollection,
+              ],
             },
           ],
         });
@@ -533,14 +547,17 @@ describe('ExhibitDataService', () => {
         service.uploadJson(file);
         expect(query.getValue().loading).toBe(true);
         response.next(makeExhibit({ name: 'New' }));
+        expect(query.getAll().map((item) => item.name)).not.toContain('New');
+        expect(TestBed.inject(CollectionQuery).hasEntity('c1')).toBe(false);
+        collectionClaims.next();
 
         expect(uploadJsonFiles).toHaveBeenCalledWith(file);
         expect(query.getAll().map((item) => item.name)).toEqual(['New']);
         expect(query.getValue().loading).toBe(false);
         expect(TestBed.inject(CollectionQuery).hasEntity('c1')).toBe(true);
-        expect(
-          TestBed.inject(PermissionDataService).canManageCollection('c1'),
-        ).toBe(true);
+        const permissions = TestBed.inject(PermissionDataService);
+        expect(permissions.canEditCollection('c1')).toBe(true);
+        expect(permissions.canManageCollection('c1')).toBe(true);
       },
     );
 
@@ -619,7 +636,9 @@ describe('ExhibitDataService', () => {
     expect(couldManage[0]).toBe(true);
     expect(query.getValue().loading).toBe(false);
     // Download formats the date
-    expect(query.getEntity('new').dateCreated).toBeInstanceOf(Date);
+    expect(query.getEntity('new').dateCreated).toEqual(
+      new Date('2026-01-01T00:00:00Z'),
+    );
   });
 
   /**

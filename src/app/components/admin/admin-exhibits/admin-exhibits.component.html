@@ -52,7 +52,7 @@ Released under a MIT (SEI)-style license. See LICENSE.md in the project root for
                 (click)="addOrEditExhibit(null)"
                 style="outline: none"
                 title="Add Exhibit"
-                [disabled]="isBusy || !canCreate"
+                [disabled]="isBusy || !canAddExhibit()"
               >
                 <mat-icon
                   class="mdi-24px center-self"

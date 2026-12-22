@@ -214,7 +214,7 @@ describe('AdminExhibitsComponent', () => {
   });
 
   /**
-   * Verifies: Add, Upload and Copy follow CreateExhibits or ManageCollection on the collection, Edit follows edit rights on the exhibit, Delete manage rights; near misses enable nothing.
+   * Verifies: Upload and Copy follow CreateExhibits or ManageCollection on the collection, Add also needs view rights on the collection, Edit follows edit rights on the exhibit, Delete manage rights; near misses enable nothing.
    * Interacts with: real PermissionDataService (hasPermission, canManageCollection, canEditExhibit, canManageExhibit).
    * Data: one grant set per row and the exact list of enabled buttons.
    */
@@ -224,6 +224,19 @@ describe('AdminExhibitsComponent', () => {
         [
           'system CreateExhibits',
           { system: [SystemPermission.CreateExhibits] },
+          ['Upload Exhibit', 'Copy Drill'],
+        ],
+        [
+          'system CreateExhibits and ViewCollection on c1',
+          {
+            system: [SystemPermission.CreateExhibits],
+            collection: [
+              {
+                collectionId: 'c1',
+                permissions: [CollectionPermission.ViewCollection],
+              },
+            ],
+          },
           ['Add Exhibit', 'Upload Exhibit', 'Copy Drill'],
         ],
         [
@@ -232,7 +245,10 @@ describe('AdminExhibitsComponent', () => {
             collection: [
               {
                 collectionId: 'c1',
-                permissions: [CollectionPermission.ManageCollection],
+                permissions: [
+                  CollectionPermission.ViewCollection,
+                  CollectionPermission.ManageCollection,
+                ],
               },
             ],
           },

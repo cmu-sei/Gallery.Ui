@@ -235,6 +235,10 @@ export class AdminCollectionsComponent implements OnDestroy, AfterViewInit {
     this.collectionDataService.setActive(this.expandedCollectionId || '');
   }
 
+  canViewCollection(collectionId: string): boolean {
+    return this.permissionDataService.canViewCollection(collectionId);
+  }
+
   canEditCollection(collectionId: string): boolean {
     return this.permissionDataService.canEditCollection(collectionId);
   }

@@ -132,6 +132,7 @@ const BUTTONS = [
   'Add Collection',
   'Upload Collection',
   'Copy Exercise',
+  'Download Exercise',
   'Edit Exercise',
   'Delete Exercise',
 ];
@@ -145,8 +146,8 @@ function enabledButtons() {
 
 describe('AdminCollectionsComponent', () => {
   /**
-   * Verifies: each collection button is enabled exactly by its permission: Add, Upload and Copy by CreateCollections, Edit by edit rights on the collection, Delete by manage rights; Download needs none.
-   * Interacts with: real PermissionDataService (hasPermission, canEditCollection, canManageCollection).
+   * Verifies: each collection button is enabled exactly by its permission: Add and Upload by CreateCollections, Copy by that and view rights on the collection, Download by view rights, Edit by edit rights, Delete by manage rights.
+   * Interacts with: real PermissionDataService (hasPermission, canViewCollection, canEditCollection, canManageCollection).
    * Data: one grant set per row, including near misses (View on c1, Edit on c2, Manage on c2, a neighbouring system permission), and the exact enabled list.
    */
   it.each(
@@ -155,7 +156,25 @@ describe('AdminCollectionsComponent', () => {
         [
           'system CreateCollections',
           { system: [SystemPermission.CreateCollections] },
-          ['Add Collection', 'Upload Collection', 'Copy Exercise'],
+          ['Add Collection', 'Upload Collection'],
+        ],
+        [
+          'system CreateCollections and ViewCollection on c1',
+          {
+            system: [SystemPermission.CreateCollections],
+            collection: [
+              {
+                collectionId: 'c1',
+                permissions: [CollectionPermission.ViewCollection],
+              },
+            ],
+          },
+          [
+            'Add Collection',
+            'Upload Collection',
+            'Copy Exercise',
+            'Download Exercise',
+          ],
         ],
         [
           'system EditCollections',
@@ -201,7 +220,7 @@ describe('AdminCollectionsComponent', () => {
               },
             ],
           },
-          [],
+          ['Download Exercise'],
         ],
         [
           'Edit and Manage on c2',
@@ -221,7 +240,7 @@ describe('AdminCollectionsComponent', () => {
         [
           'system ViewCollections',
           { system: [SystemPermission.ViewCollections] },
-          [],
+          ['Download Exercise'],
         ],
       ] satisfies [string, PermissionGrants, string[]][]
     ).map(([label, grants, expected]) => ({ label, grants, expected })),
@@ -229,7 +248,6 @@ describe('AdminCollectionsComponent', () => {
     await renderCollections(grants);
 
     expect(enabledButtons()).toEqual(expected);
-    expect(screen.getByTitle('Download Exercise')).toBeEnabled();
   });
 
   /**
@@ -252,7 +270,7 @@ describe('AdminCollectionsComponent', () => {
       ],
     });
 
-    expect(enabledButtons()).toEqual([]);
+    expect(enabledButtons()).toEqual(['Download Exercise']);
     expect(screen.getByTitle('Delete Exercise')).toBeDisabled();
   });
 
@@ -287,7 +305,10 @@ describe('AdminCollectionsComponent', () => {
    */
   it('adds and copies collections', async () => {
     const { fixture, collectionApi } = await renderCollections({
-      system: [SystemPermission.CreateCollections],
+      system: [
+        SystemPermission.CreateCollections,
+        SystemPermission.ViewCollections,
+      ],
     });
     const user = userEvent.setup();
 

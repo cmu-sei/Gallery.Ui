@@ -2,7 +2,8 @@
 // Released under a MIT (SEI)-style license. See LICENSE.md in the project root for license information.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ErrorHandler } from '@angular/core';
+import { Provider } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import {
   defer,
@@ -30,6 +31,7 @@ import {
   PermissionGrants,
   permissionDataProviders,
 } from 'src/app/test-utils/mock-permission-data.service';
+import { SystemMessageService } from 'src/app/services/system-message/system-message.service';
 
 // The real PermissionDataService, primed from stubbed "my permissions" endpoints.
 function withGrants(grants: PermissionGrants): PermissionDataService {
@@ -43,6 +45,7 @@ function withGrants(grants: PermissionGrants): PermissionDataService {
 function refreshingService(
   exhibitClaims: Observable<ExhibitPermissionClaim[]>,
   collectionClaims: Observable<CollectionPermissionClaim[]>,
+  providers: Provider[] = [],
 ): PermissionDataService {
   TestBed.configureTestingModule({
     providers: getDefaultProviders([
@@ -58,6 +61,7 @@ function refreshingService(
           getMyCollectionPermissions: vi.fn(() => collectionClaims),
         } satisfies ApiStub<CollectionPermissionsService>,
       },
+      ...providers,
     ]),
   });
   return TestBed.inject(PermissionDataService);
@@ -178,23 +182,34 @@ describe('PermissionDataService', () => {
     });
 
     /**
-     * Verifies: emitAfterLoading() still emits the item when one load fails, reports the failure, and the other load's claims still arrive.
+     * Verifies: emitAfterLoading() still emits the item when one load fails, tells the user without the raw error, and the other load's claims still arrive.
      * Interacts with: the exhibit permission endpoint, which fails.
      * Data: the exhibit endpoint throws, the collection endpoint answers.
      */
     it('emitAfterLoading() emits the item and keeps the other claims when a load fails', () => {
-      const handleError = vi.fn();
-      TestBed.configureTestingModule({
-        providers: [{ provide: ErrorHandler, useValue: { handleError } }],
+      const displayMessage = vi.fn();
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const failure = new HttpErrorResponse({
+        status: 502,
+        url: 'https://api.example/permissions',
       });
       const service = refreshingService(
-        throwError(() => new Error('500')),
+        throwError(() => failure),
         of<CollectionPermissionClaim[]>([
           {
             collectionId: 'new',
             permissions: [CollectionPermission.EditCollection],
           },
         ]),
+        [
+          {
+            provide: SystemMessageService,
+            useValue: { displayMessage } satisfies Pick<
+              SystemMessageService,
+              'displayMessage'
+            >,
+          },
+        ],
       );
       const item = { id: 'new' };
 
@@ -208,7 +223,11 @@ describe('PermissionDataService', () => {
         ),
       ).toEqual([item]);
       expect(service.canEditCollection('new')).toBe(true);
-      expect(handleError).toHaveBeenCalledOnce();
+      expect(displayMessage).toHaveBeenCalledExactlyOnceWith(
+        'Some Details Not Loaded',
+        expect.stringMatching(/^Your change was saved(?!.*http)/i),
+      );
+      expect(logged).toHaveBeenCalledWith(failure);
     });
 
     /**

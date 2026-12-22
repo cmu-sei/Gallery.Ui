@@ -239,6 +239,14 @@ export class AdminExhibitsComponent implements OnDestroy {
       });
   }
 
+  // a shared exhibit also lists its collection, which can't be added to unless it is open to the user
+  canAddExhibit(): boolean {
+    return (
+      this.canCreate &&
+      this.permissionDataService.canViewCollection(this.selectedCollectionId)
+    );
+  }
+
   setExhibitList(exhibits: Exhibit[]) {
     this.exhibitList = [];
     exhibits.forEach((exhibit) => {
