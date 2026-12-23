@@ -51,7 +51,11 @@ Released under a MIT (SEI)-style license. See LICENSE.md in the project root for
                 mat-icon-button
                 (click)="addOrEditExhibit(null)"
                 style="outline: none"
-                title="Add Exhibit"
+                [title]="
+                  canCreate && !canAddExhibit()
+                    ? 'Add Exhibit (you need access to this collection)'
+                    : 'Add Exhibit'
+                "
                 [disabled]="isBusy || !canAddExhibit()"
               >
                 <mat-icon

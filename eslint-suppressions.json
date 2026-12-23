@@ -338,9 +338,6 @@
   "src/app/components/admin/admin-exhibits/admin-exhibits.component.spec.ts": {
     "@typescript-eslint/no-deprecated": {
       "count": 1
-    },
-    "@typescript-eslint/no-unnecessary-type-assertion": {
-      "count": 1
     }
   },
   "src/app/components/admin/admin-exhibits/admin-exhibits.component.ts": {

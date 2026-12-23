@@ -87,11 +87,7 @@ Released under a MIT (SEI)-style license. See LICENSE.md in the project root for
               mat-icon-button
               (click)="copyCollection(element.id); $event.stopPropagation()"
               title="Copy {{ element.name }}"
-              [disabled]="
-                isBusy ||
-                !canCreateCollections() ||
-                !canViewCollection(element.id)
-              "
+              [disabled]="isBusy || !canCreateCollections()"
             >
               <mat-icon
                 class="mdi-18px"
@@ -103,7 +99,7 @@ Released under a MIT (SEI)-style license. See LICENSE.md in the project root for
               mat-icon-button
               (click)="downloadCollection(element); $event.stopPropagation()"
               title="Download {{ element.name }}"
-              [disabled]="isBusy || !canViewCollection(element.id)"
+              [disabled]="isBusy"
             >
               <mat-icon
                 class="mdi-18px"
