@@ -172,12 +172,9 @@ export class AdminContainerComponent implements OnDestroy, OnInit {
       .pipe(takeUntil(this.unsubscribe$))
       .subscribe(() => {
         this.updatePermissions();
-        if (this.permissionDataService.shouldLoadAllCollections()) {
-          this.collectionDataService.load();
-        } else {
-          this.collectionDataService.loadMine();
-        }
       });
+    // The API returns the collections this user may see.
+    this.collectionDataService.load();
     this.permissionDataService.loadCollectionPermissions().subscribe();
     this.permissionDataService.loadExhibitPermissions().subscribe();
     this.signalRService

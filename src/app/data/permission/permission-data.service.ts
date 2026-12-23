@@ -1,9 +1,16 @@
 // Copyright 2024 Carnegie Mellon University. All Rights Reserved.
 // Released under a MIT (SEI)-style license. See LICENSE.md in the collection root for license information.
 
-import { Injectable, inject } from '@angular/core';
-import { BehaviorSubject, combineLatest, Observable } from 'rxjs';
-import { map, tap, take } from 'rxjs/operators';
+import { Injectable, Injector, inject } from '@angular/core';
+import {
+  BehaviorSubject,
+  combineLatest,
+  defer,
+  forkJoin,
+  Observable,
+  of,
+} from 'rxjs';
+import { catchError, map, tap, take } from 'rxjs/operators';
 import {
   ExhibitPermission,
   ExhibitPermissionClaim,
@@ -14,6 +21,7 @@ import {
   SystemPermission,
   SystemPermissionsService,
 } from 'src/app/generated/api';
+import { SystemMessageService } from 'src/app/services/system-message/system-message.service';
 
 @Injectable({
   providedIn: 'root',
@@ -22,6 +30,11 @@ export class PermissionDataService {
   private permissionsService = inject(SystemPermissionsService);
   private exhibitPermissionsService = inject(ExhibitPermissionsService);
   private collectionPermissionsService = inject(CollectionPermissionsService);
+
+  private injector = inject(Injector);
+
+  private requestCount = 0;
+  private storedRequest: Record<string, number> = {};
 
   private _permissions: SystemPermission[] = [];
   get permissions(): SystemPermission[] {
@@ -49,18 +62,6 @@ export class PermissionDataService {
     return this._permissions.includes(permission);
   }
 
-  shouldLoadAllCollections(): boolean {
-    const allCollectionPermissions = [
-      SystemPermission.ViewCollections,
-      SystemPermission.EditCollections,
-      SystemPermission.ManageCollections,
-      SystemPermission.ViewExhibits,
-      SystemPermission.EditExhibits,
-      SystemPermission.ManageExhibits,
-    ];
-    return this._permissions.some((p) => allCollectionPermissions.includes(p));
-  }
-
   canViewAdministration() {
     const adminPermissions = [
       SystemPermission.ViewCollections,
@@ -83,17 +84,68 @@ export class PermissionDataService {
   }
 
   loadExhibitPermissions(): Observable<ExhibitPermissionClaim[]> {
-    return this.exhibitPermissionsService.getMyExhibitPermissions().pipe(
-      take(1),
-      tap((x) => (this._ExhibitPermissions = x)),
+    return this.keepLatest(
+      'exhibit',
+      () => this.exhibitPermissionsService.getMyExhibitPermissions(),
+      (x) => (this._ExhibitPermissions = x),
     );
   }
 
   loadCollectionPermissions(): Observable<CollectionPermissionClaim[]> {
-    return this.collectionPermissionsService.getMyCollectionPermissions().pipe(
-      take(1),
-      tap((x) => (this._collectionPermissions = x)),
+    return this.keepLatest(
+      'collection',
+      () => this.collectionPermissionsService.getMyCollectionPermissions(),
+      (x) => (this._collectionPermissions = x),
     );
+  }
+
+  /**
+   * Waits for the given permission loads, then emits the item. Creating an item
+   * gives its creator permissions on it, so the item's buttons need these before
+   * it is shown. A failed load is reported, but doesn't hold back the item
+   * or the other loads.
+   */
+  emitAfterLoading<T>(item: T, ...loads: Observable<unknown>[]): Observable<T> {
+    return forkJoin(
+      loads.map((load) =>
+        load.pipe(
+          catchError((error) => {
+            console.error(error);
+            this.injector
+              .get(SystemMessageService)
+              .displayMessage(
+                'Some Details Not Loaded',
+                (item ? 'Your change was saved, but some' : 'Some') +
+                  ' of your permissions or details could not be loaded, so some buttons may be disabled. Reload the page to try again.',
+              );
+            return of(undefined);
+          }),
+        ),
+      ),
+    ).pipe(map(() => item));
+  }
+
+  /**
+   * Stores a response unless a later request's response is already stored, so a
+   * slow request from before a change can't bring back the old permissions.
+   */
+  private keepLatest<T>(
+    key: string,
+    request: () => Observable<T>,
+    store: (value: T) => void,
+  ): Observable<T> {
+    return defer(() => {
+      const order = ++this.requestCount;
+      return request().pipe(
+        take(1),
+        tap((value) => {
+          if (order > (this.storedRequest[key] ?? 0)) {
+            this.storedRequest[key] = order;
+            store(value);
+          }
+        }),
+      );
+    });
   }
 
   canEditExhibit(ExhibitId: string): boolean {
@@ -101,6 +153,14 @@ export class PermissionDataService {
       SystemPermission.EditExhibits,
       ExhibitId,
       ExhibitPermission.EditExhibit,
+    );
+  }
+
+  canViewCollection(collectionId: string): boolean {
+    return this.canCollection(
+      SystemPermission.ViewCollections,
+      collectionId,
+      CollectionPermission.ViewCollection,
     );
   }
 

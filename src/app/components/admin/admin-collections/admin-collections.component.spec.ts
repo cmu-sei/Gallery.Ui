@@ -7,7 +7,7 @@ import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { screen, within } from '@testing-library/angular';
 import userEvent from '@testing-library/user-event';
-import { of } from 'rxjs';
+import { Observable, of, Subject } from 'rxjs';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatDialogModule } from '@angular/material/dialog';
@@ -26,6 +26,8 @@ import {
 import {
   Collection,
   CollectionPermission,
+  CollectionPermissionClaim,
+  CollectionPermissionsService,
   CollectionService,
   SystemPermission,
 } from 'src/app/generated/api';
@@ -71,7 +73,10 @@ const COLLECTIONS: Collection[] = [
   },
 ];
 
-async function renderCollections(grants: PermissionGrants) {
+async function renderCollections(
+  grants: PermissionGrants,
+  claims?: Observable<CollectionPermissionClaim[]>,
+) {
   const collectionApi = {
     createCollection: vi.fn((c: Collection) => of({ ...c, id: 'c2' })),
     copyCollection: vi.fn(() =>
@@ -110,6 +115,16 @@ async function renderCollections(grants: PermissionGrants) {
     declarations: [AdminCollectionEditDialogComponent],
     providers: [
       ...permissionDataProviders(grants),
+      ...(claims
+        ? [
+            {
+              provide: CollectionPermissionsService,
+              useValue: {
+                getMyCollectionPermissions: () => claims,
+              } satisfies ApiStub<CollectionPermissionsService>,
+            },
+          ]
+        : []),
       { provide: CollectionService, useValue: collectionApi },
       {
         provide: CrucibleDialogService,
@@ -149,7 +164,7 @@ describe('AdminCollectionsComponent', () => {
    * Interacts with: real PermissionDataService (hasPermission, canEditCollection, canManageCollection).
    * Data: one grant set per row, including near misses (View on c1, Edit on c2, Manage on c2, a neighbouring system permission), and the exact enabled list.
    */
-  it.each(
+  it.each<{ label: string; grants: PermissionGrants; expected: string[] }>(
     (
       [
         [
@@ -224,9 +239,17 @@ describe('AdminCollectionsComponent', () => {
           [],
         ],
       ] satisfies [string, PermissionGrants, string[]][]
-    ).map(([label, grants, expected]) => ({ label, grants, expected })),
+    ).map(([label, grants, expected]) => ({
+      label,
+      grants,
+      expected,
+    })),
   )('with $label enables $expected', async ({ grants, expected }) => {
-    await renderCollections(grants);
+    // only collections the user can view are listed
+    await renderCollections({
+      ...grants,
+      system: [...(grants.system ?? []), SystemPermission.ViewCollections],
+    });
 
     expect(enabledButtons()).toEqual(expected);
     expect(screen.getByTitle('Download Exercise')).toBeEnabled();
@@ -254,6 +277,29 @@ describe('AdminCollectionsComponent', () => {
 
     expect(enabledButtons()).toEqual([]);
     expect(screen.getByTitle('Delete Exercise')).toBeDisabled();
+  });
+
+  /**
+   * Verifies: the table lists a collection the user can view and leaves out one listed only for its shared exhibit, once the permissions arrive.
+   * Interacts with: CollectionPermissionsService.getMyCollectionPermissions held open with a Subject, real CollectionQuery.
+   * Data: ViewCollection on c1; c9 has only an id and name, as the API sends it.
+   */
+  it('lists only the collections the user can view', async () => {
+    const claims = new Subject<CollectionPermissionClaim[]>();
+    const { fixture } = await renderCollections({}, claims);
+    TestBed.inject(CollectionStore).add({ id: 'c9', name: 'By name only' });
+    fixture.detectChanges();
+    expect(collectionNames()).toEqual([]);
+
+    claims.next([
+      {
+        collectionId: 'c1',
+        permissions: [CollectionPermission.ViewCollection],
+      },
+    ]);
+    fixture.detectChanges();
+
+    expect(collectionNames()).toEqual(['Exercise']);
   });
 
   /**
@@ -287,7 +333,10 @@ describe('AdminCollectionsComponent', () => {
    */
   it('adds and copies collections', async () => {
     const { fixture, collectionApi } = await renderCollections({
-      system: [SystemPermission.CreateCollections],
+      system: [
+        SystemPermission.CreateCollections,
+        SystemPermission.ViewCollections,
+      ],
     });
     const user = userEvent.setup();
 
@@ -323,7 +372,10 @@ describe('AdminCollectionsComponent', () => {
       collection: [
         {
           collectionId: 'c1',
-          permissions: [CollectionPermission.ManageCollection],
+          permissions: [
+            CollectionPermission.ViewCollection,
+            CollectionPermission.ManageCollection,
+          ],
         },
       ],
     });

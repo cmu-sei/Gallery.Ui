@@ -8,7 +8,14 @@ import { UntypedFormControl } from '@angular/forms';
 import { PageEvent } from '@angular/material/paginator';
 import { Router, ActivatedRoute } from '@angular/router';
 import { Collection, CollectionService } from 'src/app/generated/api';
-import { catchError, map, switchMap, take, tap } from 'rxjs/operators';
+import {
+  catchError,
+  finalize,
+  map,
+  switchMap,
+  take,
+  tap,
+} from 'rxjs/operators';
 import { BehaviorSubject, Observable, combineLatest, of, Subject } from 'rxjs';
 import { PermissionDataService } from '../permission/permission-data.service';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -38,7 +45,6 @@ export class CollectionDataService {
   readonly pageEvent = new BehaviorSubject<PageEvent>(this._pageEvent);
   private pageSize: Observable<number>;
   private pageIndex: Observable<number>;
-  public uploadProgress = new Subject<number>();
   // Both load() and loadMine() replace the whole store, so they must not race.
   // Funneling them through one subject + switchMap makes the newest request
   // win and cancels the superseded one instead of discarding its response.
@@ -153,9 +159,7 @@ export class CollectionDataService {
     return this.collectionService
       .getCollection(id)
       .pipe(
-        tap(() => {
-          this.collectionStore.setLoading(false);
-        }),
+        finalize(() => this.collectionStore.setLoading(false)),
         take(1),
       )
       .subscribe((s) => {
@@ -172,6 +176,12 @@ export class CollectionDataService {
     this.collectionService
       .createCollection(collection)
       .pipe(
+        switchMap((s) =>
+          this.permissionDataService.emitAfterLoading(
+            s,
+            this.permissionDataService.loadCollectionPermissions(),
+          ),
+        ),
         tap(() => {
           this.collectionStore.setLoading(false);
         }),
@@ -187,6 +197,12 @@ export class CollectionDataService {
     this.collectionService
       .copyCollection(id)
       .pipe(
+        switchMap((s) =>
+          this.permissionDataService.emitAfterLoading(
+            s,
+            this.permissionDataService.loadCollectionPermissions(),
+          ),
+        ),
         tap(() => {
           this.collectionStore.setLoading(false);
         }),
@@ -230,24 +246,32 @@ export class CollectionDataService {
     return this.collectionService.downloadJson(id);
   }
 
-  uploadJson(file: File, observe: any, reportProgress: boolean) {
+  uploadJson(file: File) {
     this.collectionStore.setLoading(true);
     this.collectionService
-      .uploadJsonFiles(file, observe, reportProgress)
-      .subscribe(
-        (collection) => {
+      .uploadJsonFiles(file)
+      .pipe(
+        switchMap((s) =>
+          this.permissionDataService.emitAfterLoading(
+            s,
+            this.permissionDataService.loadCollectionPermissions(),
+          ),
+        ),
+      )
+      .subscribe({
+        next: (collection) => {
           this.collectionStore.upsert(collection.id, collection);
-        },
-        (err) => {
           this.collectionStore.setLoading(false);
-          this.uploadProgress.next(0);
+        },
+        error: (err) => {
+          this.collectionStore.setLoading(false);
           const message =
             err?.error?.detail ||
             err?.error?.title ||
             'The uploaded file could not be processed.';
           this.snackBar.open(message, 'OK', { duration: 5000 });
         },
-      );
+      });
   }
   setActive(id: string) {
     this.collectionStore.setActive(id);

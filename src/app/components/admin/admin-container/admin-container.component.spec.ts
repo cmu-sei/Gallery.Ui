@@ -301,22 +301,22 @@ describe('AdminContainerComponent', () => {
   );
 
   /**
-   * Verifies: users with system-wide collection/exhibit access load every collection into the store; others load only their own.
+   * Verifies: the admin area loads the collections the API returns to this user, whatever their system permissions, not only the ones where they are on a team.
    * Interacts with: CollectionService.getCollections / getMyCollections via the real CollectionDataService, real CollectionQuery.
-   * Data: each endpoint answers with a different collection; ViewExhibits loads all, CreateCollections alone loads mine.
+   * Data: each endpoint answers with a different collection; one row can view every exhibit, the other can only create collections.
    */
-  it.each<[SystemPermission, string[]]>([
-    [SystemPermission.ViewExhibits, ['all-1']],
-    [SystemPermission.CreateCollections, ['mine-1']],
-  ])('with %s stores collections %j', async (permission, ids) => {
-    await renderAdmin({ permissions: [permission] });
+  it.each([SystemPermission.ViewExhibits, SystemPermission.CreateCollections])(
+    'with %s stores the collections the user may see',
+    async (permission) => {
+      await renderAdmin({ permissions: [permission] });
 
-    expect(
-      TestBed.inject(CollectionQuery)
-        .getAll()
-        .map((c) => c.id),
-    ).toEqual(ids);
-  });
+      expect(
+        TestBed.inject(CollectionQuery)
+          .getAll()
+          .map((c) => c.id),
+      ).toEqual(['all-1']);
+    },
+  );
 
   /**
    * Verifies: clicking a sidebar section writes it to the query string.

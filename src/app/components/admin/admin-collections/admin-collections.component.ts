@@ -134,7 +134,6 @@ export class AdminCollectionsComponent implements OnDestroy, AfterViewInit {
   filterString = '';
   private unsubscribe$ = new Subject();
   isBusy = false;
-  uploadProgress = 0;
   readonly jsonInput = viewChild<ElementRef<HTMLInputElement>>('jsonInput');
   readonly matSort = viewChild(MatSort);
   readonly paginator = viewChild(MatPaginator);
@@ -159,8 +158,11 @@ export class AdminCollectionsComponent implements OnDestroy, AfterViewInit {
             this.editCollection = { ...collection };
           }
         });
-        this.dataSource.data = this.collectionList;
-        this.permissionDataService.loadCollectionPermissions().subscribe();
+        this.showCollections();
+        this.permissionDataService
+          .loadCollectionPermissions()
+          .pipe(takeUntil(this.unsubscribe$))
+          .subscribe(() => this.showCollections());
       });
     // Collections are already loaded by AdminContainerComponent, which is the
     // only route that ever mounts this component; loading them again here
@@ -195,6 +197,14 @@ export class AdminCollectionsComponent implements OnDestroy, AfterViewInit {
       }
       return (collection as any)[sortHeaderId];
     };
+  }
+
+  // A shared exhibit also lists its collection, by name only, for the Exhibits
+  // section. There is nothing to open or change on it here.
+  private showCollections() {
+    this.dataSource.data = this.collectionList.filter((collection) =>
+      this.permissionDataService.canViewCollection(collection.id),
+    );
   }
 
   canCreateCollections(): boolean {
@@ -305,9 +315,8 @@ export class AdminCollectionsComponent implements OnDestroy, AfterViewInit {
       this.isBusy = false;
       return;
     }
-    this.uploadProgress = 0;
     this.isBusy = true;
-    this.collectionDataService.uploadJson(file, 'events', true);
+    this.collectionDataService.uploadJson(file);
     this.jsonInput().nativeElement.value = null;
   }
 

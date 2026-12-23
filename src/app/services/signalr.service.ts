@@ -369,12 +369,10 @@ export class SignalRService implements OnDestroy {
 
   private addExhibitHandlers() {
     this.hubConnection.on('ExhibitUpdated', (exhibit: Exhibit) => {
-      this.exhibitDataService.setAsDates(exhibit);
       this.exhibitDataService.updateStore(exhibit);
     });
 
     this.hubConnection.on('ExhibitCreated', (exhibit: Exhibit) => {
-      this.exhibitDataService.setAsDates(exhibit);
       this.exhibitDataService.updateStore(exhibit);
     });
 

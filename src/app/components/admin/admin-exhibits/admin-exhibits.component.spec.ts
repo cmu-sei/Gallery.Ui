@@ -185,7 +185,10 @@ const BUTTONS = [
 /** The titles of the enabled exhibit buttons, in BUTTONS order. */
 function enabledButtons() {
   return BUTTONS.filter(
-    (t) => !(screen.getByTitle(t) as HTMLButtonElement).disabled,
+    // a disabled button's title can go on to say why
+    (t) =>
+      !screen.getByTitle<HTMLButtonElement>((title) => title.startsWith(t))
+        .disabled,
   );
 }
 
@@ -214,7 +217,7 @@ describe('AdminExhibitsComponent', () => {
   });
 
   /**
-   * Verifies: Add, Upload and Copy follow CreateExhibits or ManageCollection on the collection, Edit follows edit rights on the exhibit, Delete manage rights; near misses enable nothing.
+   * Verifies: Upload and Copy follow CreateExhibits or ManageCollection on the collection, Add also needs view rights on the collection, Edit follows edit rights on the exhibit, Delete manage rights; near misses enable nothing.
    * Interacts with: real PermissionDataService (hasPermission, canManageCollection, canEditExhibit, canManageExhibit).
    * Data: one grant set per row and the exact list of enabled buttons.
    */
@@ -224,6 +227,19 @@ describe('AdminExhibitsComponent', () => {
         [
           'system CreateExhibits',
           { system: [SystemPermission.CreateExhibits] },
+          ['Upload Exhibit', 'Copy Drill'],
+        ],
+        [
+          'system CreateExhibits and ViewCollection on c1',
+          {
+            system: [SystemPermission.CreateExhibits],
+            collection: [
+              {
+                collectionId: 'c1',
+                permissions: [CollectionPermission.ViewCollection],
+              },
+            ],
+          },
           ['Add Exhibit', 'Upload Exhibit', 'Copy Drill'],
         ],
         [
@@ -232,7 +248,10 @@ describe('AdminExhibitsComponent', () => {
             collection: [
               {
                 collectionId: 'c1',
-                permissions: [CollectionPermission.ManageCollection],
+                permissions: [
+                  CollectionPermission.ViewCollection,
+                  CollectionPermission.ManageCollection,
+                ],
               },
             ],
           },
@@ -295,6 +314,19 @@ describe('AdminExhibitsComponent', () => {
     await renderExhibits(grants);
 
     expect(enabledButtons()).toEqual(expected);
+  });
+
+  /**
+   * Verifies: a disabled Add Exhibit says why when the collection is not open to a user who can create exhibits.
+   * Interacts with: real PermissionDataService (canViewCollection).
+   * Data: system CreateExhibits, no permission on c1.
+   */
+  it('says why an exhibit cannot be added to the collection', async () => {
+    await renderExhibits({ system: [SystemPermission.CreateExhibits] });
+
+    expect(
+      screen.getByTitle('Add Exhibit (you need access to this collection)'),
+    ).toBeDisabled();
   });
 
   /**

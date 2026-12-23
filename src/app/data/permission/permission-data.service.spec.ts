@@ -2,8 +2,17 @@
 // Released under a MIT (SEI)-style license. See LICENSE.md in the project root for license information.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { Provider } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { firstValueFrom, of } from 'rxjs';
+import {
+  defer,
+  firstValueFrom,
+  Observable,
+  of,
+  Subject,
+  throwError,
+} from 'rxjs';
 import {
   CollectionPermission,
   CollectionPermissionClaim,
@@ -17,15 +26,43 @@ import {
 import { PermissionDataService } from './permission-data.service';
 import { getDefaultProviders } from 'src/app/test-utils/default-test-providers';
 import { ApiStub } from 'src/app/test-utils/api-stub';
+import { recordEmissions } from 'src/app/test-utils/record-emissions';
 import {
   PermissionGrants,
   permissionDataProviders,
 } from 'src/app/test-utils/mock-permission-data.service';
+import { SystemMessageService } from 'src/app/services/system-message/system-message.service';
 
 // The real PermissionDataService, primed from stubbed "my permissions" endpoints.
 function withGrants(grants: PermissionGrants): PermissionDataService {
   TestBed.configureTestingModule({
     providers: getDefaultProviders(permissionDataProviders(grants)),
+  });
+  return TestBed.inject(PermissionDataService);
+}
+
+// The real service over claim endpoints the test controls.
+function refreshingService(
+  exhibitClaims: Observable<ExhibitPermissionClaim[]>,
+  collectionClaims: Observable<CollectionPermissionClaim[]>,
+  providers: Provider[] = [],
+): PermissionDataService {
+  TestBed.configureTestingModule({
+    providers: getDefaultProviders([
+      {
+        provide: ExhibitPermissionsService,
+        useValue: {
+          getMyExhibitPermissions: vi.fn(() => exhibitClaims),
+        } satisfies ApiStub<ExhibitPermissionsService>,
+      },
+      {
+        provide: CollectionPermissionsService,
+        useValue: {
+          getMyCollectionPermissions: vi.fn(() => collectionClaims),
+        } satisfies ApiStub<CollectionPermissionsService>,
+      },
+      ...providers,
+    ]),
   });
   return TestBed.inject(PermissionDataService);
 }
@@ -115,6 +152,107 @@ describe('PermissionDataService', () => {
       expect(service.ExhibitPermissions).toEqual(exhibits);
       expect(service.collectionPermissions).toEqual(collections);
     });
+
+    /**
+     * Verifies: emitAfterLoading() emits the item only once every given load is done, so its gates are already right.
+     * Interacts with: the exhibit and collection permission endpoints, held open with Subjects.
+     * Data: the exhibit claims grant EditExhibit on the new item.
+     */
+    it('emitAfterLoading() emits the item after both claim sets', () => {
+      const first = new Subject<ExhibitPermissionClaim[]>();
+      const second = new Subject<CollectionPermissionClaim[]>();
+      const service = refreshingService(first, second);
+      const item = { id: 'new' };
+      const emitted = recordEmissions(
+        service.emitAfterLoading(
+          item,
+          service.loadExhibitPermissions(),
+          service.loadCollectionPermissions(),
+        ),
+      );
+
+      first.next([
+        { exhibitId: 'new', permissions: [ExhibitPermission.EditExhibit] },
+      ]);
+      expect(emitted).toEqual([]);
+      second.next([]);
+
+      expect(emitted).toEqual([item]);
+      expect(service.canEditExhibit('new')).toBe(true);
+    });
+
+    /**
+     * Verifies: emitAfterLoading() still emits the item when one load fails, tells the user without the raw error, and the other load's claims still arrive.
+     * Interacts with: the exhibit permission endpoint, which fails.
+     * Data: the exhibit endpoint throws, the collection endpoint answers.
+     */
+    it('emitAfterLoading() emits the item and keeps the other claims when a load fails', () => {
+      const displayMessage = vi.fn();
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const failure = new HttpErrorResponse({
+        status: 502,
+        url: 'https://api.example/permissions',
+      });
+      const service = refreshingService(
+        throwError(() => failure),
+        of<CollectionPermissionClaim[]>([
+          {
+            collectionId: 'new',
+            permissions: [CollectionPermission.EditCollection],
+          },
+        ]),
+        [
+          {
+            provide: SystemMessageService,
+            useValue: { displayMessage } satisfies Pick<
+              SystemMessageService,
+              'displayMessage'
+            >,
+          },
+        ],
+      );
+      const item = { id: 'new' };
+
+      expect(
+        recordEmissions(
+          service.emitAfterLoading(
+            item,
+            service.loadExhibitPermissions(),
+            service.loadCollectionPermissions(),
+          ),
+        ),
+      ).toEqual([item]);
+      expect(service.canEditCollection('new')).toBe(true);
+      expect(displayMessage).toHaveBeenCalledExactlyOnceWith(
+        'Some Details Not Loaded',
+        expect.stringMatching(/^Your change was saved(?!.*http)/i),
+      );
+      expect(logged).toHaveBeenCalledWith(failure);
+    });
+
+    /**
+     * Verifies: a slow request's response doesn't replace the claims a later request already brought back.
+     * Interacts with: the exhibit permission endpoint, whose two requests answer in reverse order.
+     * Data: the first request answers without claims, the second with ManageExhibit on the new item.
+     */
+    it('keeps the claims of the latest request when responses arrive out of order', () => {
+      const requests = [
+        new Subject<ExhibitPermissionClaim[]>(),
+        new Subject<ExhibitPermissionClaim[]>(),
+      ];
+      let sent = 0;
+      const service = refreshingService(
+        defer(() => requests[sent++]),
+        of<CollectionPermissionClaim[]>([]),
+      );
+      service.loadExhibitPermissions().subscribe();
+      service.loadExhibitPermissions().subscribe();
+
+      requests[1].next([exhibitClaim('new', ExhibitPermission.ManageExhibit)]);
+      requests[0].next([]);
+
+      expect(service.canManageExhibit('new')).toBe(true);
+    });
   });
 
   describe('canViewAdministration()', () => {
@@ -142,42 +280,6 @@ describe('PermissionDataService', () => {
       });
       expect(service.canViewAdministration()).toBe(false);
     });
-  });
-
-  describe('shouldLoadAllCollections()', () => {
-    const grants = [
-      SystemPermission.ViewCollections,
-      SystemPermission.EditCollections,
-      SystemPermission.ManageCollections,
-      SystemPermission.ViewExhibits,
-      SystemPermission.EditExhibits,
-      SystemPermission.ManageExhibits,
-    ];
-
-    /**
-     * Verifies: each system-wide collection/exhibit read-or-write permission loads every collection.
-     * Interacts with: permissionDataProviders (real service over stubbed endpoints).
-     * Data: one granting SystemPermission per row.
-     */
-    it.each(grants)('is true with %s', (permission) => {
-      expect(
-        withGrants({ system: [permission] }).shouldLoadAllCollections(),
-      ).toBe(true);
-    });
-
-    /**
-     * Verifies: create-only and non-content system permissions load only "my" collections.
-     * Interacts with: permissionDataProviders (real service over stubbed endpoints).
-     * Data: every SystemPermission not in the granting set, one per row.
-     */
-    it.each(ALL_SYSTEM_PERMISSIONS.filter((p) => !grants.includes(p)))(
-      'is false with only %s',
-      (permission) => {
-        expect(
-          withGrants({ system: [permission] }).shouldLoadAllCollections(),
-        ).toBe(false);
-      },
-    );
   });
 
   describe('exhibit gates', () => {

@@ -8,10 +8,11 @@ import { UntypedFormControl } from '@angular/forms';
 import { PageEvent } from '@angular/material/paginator';
 import { Router, ActivatedRoute } from '@angular/router';
 import { Exhibit, ExhibitService, ItemStatus } from 'src/app/generated/api';
-import { map, take, tap } from 'rxjs/operators';
-import { BehaviorSubject, Observable, combineLatest, Subject } from 'rxjs';
-import { HttpEventType, HttpResponse } from '@angular/common/http';
+import { map, switchMap, take, tap } from 'rxjs/operators';
+import { BehaviorSubject, Observable, combineLatest } from 'rxjs';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { CollectionDataService } from '../collection/collection-data.service';
+import { PermissionDataService } from '../permission/permission-data.service';
 
 @Injectable({
   providedIn: 'root',
@@ -20,6 +21,8 @@ export class ExhibitDataService {
   private exhibitStore = inject(ExhibitStore);
   private exhibitQuery = inject(ExhibitQuery);
   private exhibitService = inject(ExhibitService);
+  private collectionDataService = inject(CollectionDataService);
+  private permissionDataService = inject(PermissionDataService);
   private snackBar = inject(MatSnackBar);
   private router = inject(Router);
   private activatedRoute = inject(ActivatedRoute);
@@ -37,7 +40,6 @@ export class ExhibitDataService {
   readonly pageEvent = new BehaviorSubject<PageEvent>(this._pageEvent);
   private pageSize: Observable<number>;
   private pageIndex: Observable<number>;
-  public uploadProgress = new Subject<number>();
 
   constructor() {
     const activatedRoute = this.activatedRoute;
@@ -223,6 +225,7 @@ export class ExhibitDataService {
       )
       .subscribe({
         next: (s) => {
+          this.setAsDates(s);
           this.exhibitStore.upsert(s.id, { ...s });
         },
         error: () => {
@@ -245,12 +248,19 @@ export class ExhibitDataService {
     this.exhibitService
       .createExhibit(exhibit)
       .pipe(
+        switchMap((s) =>
+          this.permissionDataService.emitAfterLoading(
+            s,
+            this.permissionDataService.loadExhibitPermissions(),
+          ),
+        ),
         tap(() => {
           this.exhibitStore.setLoading(false);
         }),
         take(1),
       )
       .subscribe((s) => {
+        this.setAsDates(s);
         this.exhibitStore.add(s);
       });
   }
@@ -260,6 +270,12 @@ export class ExhibitDataService {
     this.exhibitService
       .copyExhibit(id)
       .pipe(
+        switchMap((s) =>
+          this.permissionDataService.emitAfterLoading(
+            s,
+            this.permissionDataService.loadExhibitPermissions(),
+          ),
+        ),
         tap(() => {
           this.exhibitStore.setLoading(false);
         }),
@@ -267,6 +283,7 @@ export class ExhibitDataService {
       )
       .subscribe({
         next: (s) => {
+          this.setAsDates(s);
           this.exhibitStore.add(s);
         },
         error: () => {
@@ -303,17 +320,29 @@ export class ExhibitDataService {
     return this.exhibitService.downloadJson(id);
   }
 
-  uploadJson(file: File, observe: any, reportProgress: boolean) {
+  uploadJson(file: File) {
     this.exhibitStore.setLoading(true);
     this.exhibitService
-      .uploadJsonFiles(file, observe, reportProgress)
+      .uploadJsonFiles(file)
+      .pipe(
+        switchMap((s) =>
+          this.permissionDataService.emitAfterLoading(
+            s,
+            this.permissionDataService.loadExhibitPermissions(),
+            this.permissionDataService.loadCollectionPermissions(),
+          ),
+        ),
+      )
       .subscribe({
         next: (exhibit) => {
+          this.setAsDates(exhibit);
           this.exhibitStore.upsert(exhibit.id, exhibit);
+          this.exhibitStore.setLoading(false);
+          // The import also created the exhibit's collection.
+          this.collectionDataService.loadById(exhibit.collectionId);
         },
         error: (err) => {
           this.exhibitStore.setLoading(false);
-          this.uploadProgress.next(0);
           const message =
             err?.error?.detail ||
             err?.error?.title ||
@@ -342,6 +371,7 @@ export class ExhibitDataService {
   }
 
   updateStore(exhibit: Exhibit) {
+    this.setAsDates(exhibit);
     this.exhibitStore.upsert(exhibit.id, exhibit);
   }
 

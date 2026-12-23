@@ -5,10 +5,23 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Injector, runInInjectionContext } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router } from '@angular/router';
-import { HttpEvent, HttpEventType, HttpResponse } from '@angular/common/http';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { firstValueFrom, of, Subject, throwError } from 'rxjs';
-import { Exhibit, ExhibitService } from 'src/app/generated/api';
+import { firstValueFrom, Observable, of, Subject, throwError } from 'rxjs';
+import {
+  CollectionPermission,
+  CollectionPermissionClaim,
+  CollectionPermissionsService,
+  CollectionService,
+  Exhibit,
+  ExhibitPermission,
+  ExhibitPermissionClaim,
+  ExhibitPermissionsService,
+  ExhibitService,
+  SystemPermissionsService,
+} from 'src/app/generated/api';
+import { PermissionDataService } from '../permission/permission-data.service';
+import { filter, map } from 'rxjs/operators';
+import { CollectionQuery } from '../collection/collection.query';
 import { ExhibitDataService } from './exhibit-data.service';
 import { ExhibitStore } from './exhibit.store';
 import { ExhibitQuery } from './exhibit.query';
@@ -49,6 +62,11 @@ function setup(
   overrides: {
     api?: ApiStub<ExhibitService>;
     queryParams?: Record<string, string>;
+    exhibitClaims?: ExhibitPermissionClaim[];
+    // the claims arrive when this emits, or at once
+    claimsAfter?: Observable<void>;
+    collectionClaims?: CollectionPermissionClaim[];
+    collectionClaimsAfter?: Observable<void>;
   } = {},
 ) {
   const navigate = vi.fn(() => Promise.resolve(true));
@@ -65,6 +83,38 @@ function setup(
       { provide: ActivatedRoute, useValue: route.route },
       { provide: Router, useValue: router },
       { provide: MatSnackBar, useValue: snackBar },
+      {
+        provide: ExhibitPermissionsService,
+        useValue: {
+          getMyExhibitPermissions: vi.fn(() =>
+            (overrides.claimsAfter ?? of(undefined)).pipe(
+              map(() => overrides.exhibitClaims ?? []),
+            ),
+          ),
+        } satisfies ApiStub<ExhibitPermissionsService>,
+      },
+      {
+        provide: CollectionPermissionsService,
+        useValue: {
+          getMyCollectionPermissions: vi.fn(() =>
+            (overrides.collectionClaimsAfter ?? of(undefined)).pipe(
+              map(() => overrides.collectionClaims ?? []),
+            ),
+          ),
+        } satisfies ApiStub<CollectionPermissionsService>,
+      },
+      {
+        provide: SystemPermissionsService,
+        useValue: {
+          getMySystemPermissions: vi.fn(() => of([])),
+        } satisfies ApiStub<SystemPermissionsService>,
+      },
+      {
+        provide: CollectionService,
+        useValue: {
+          getCollection: vi.fn((id: string) => of({ id, name: 'Imported' })),
+        } satisfies ApiStub<CollectionService>,
+      },
     ]),
   });
 
@@ -305,13 +355,16 @@ describe('ExhibitDataService', () => {
      * Data: store holds e1; the API returns e2.
      */
     it('upserts the fetched exhibit', () => {
-      const getExhibit = vi.fn(() => of(makeExhibit({ id: 'e2' })));
+      const getExhibit = vi.fn(() => of(wireExhibit({ id: 'e2' })));
       const { service, store, query } = setup({ api: { getExhibit } });
       store.set([makeExhibit()]);
 
       service.loadById('e2');
 
       expect(query.getAll().map((e) => e.id)).toEqual(['e1', 'e2']);
+      expect(query.getEntity('e2')?.dateCreated).toEqual(
+        new Date('2026-01-01T00:00:00Z'),
+      );
       expect(query.getValue().loading).toBe(false);
     });
 
@@ -387,7 +440,7 @@ describe('ExhibitDataService', () => {
    * Data: e1 advanced to move 2 by the server.
    */
   it('updateExhibit() stores the server response', () => {
-    const updateExhibit = vi.fn(() => of(makeExhibit({ currentMove: 2 })));
+    const updateExhibit = vi.fn(() => of(wireExhibit({ currentMove: 2 })));
     const { service, store, query } = setup({ api: { updateExhibit } });
     store.set([makeExhibit()]);
 
@@ -398,6 +451,9 @@ describe('ExhibitDataService', () => {
       expect.objectContaining({ currentMove: 1 }),
     );
     expect(query.getEntity('e1')?.currentMove).toBe(2);
+    expect(query.getEntity('e1')?.dateCreated).toEqual(
+      new Date('2026-01-01T00:00:00Z'),
+    );
   });
 
   /**
@@ -458,46 +514,56 @@ describe('ExhibitDataService', () => {
   });
 
   describe('uploadJson()', () => {
-    // What uploadJsonFiles emits when called the way admin-exhibits.component.ts:323
-    // calls uploadJson(file, 'events', true): one HttpEvent per stage.
-    const uploadEvents = (body: Exhibit): HttpEvent<Exhibit>[] => [
-      { type: HttpEventType.Sent },
-      { type: HttpEventType.UploadProgress, loaded: 50, total: 100 },
-      new HttpResponse({ body, status: 200 }),
-    ];
-
     /**
-     * Verifies: an upload in 'events' mode (the only mode the app uses) stores nothing, leaves loading set and never reports progress (current behavior).
-     * Interacts with: ExhibitService.uploadJsonFiles (Sent, UploadProgress, Response events), real ExhibitQuery, uploadProgress.
-     * Data: one row with an empty store (a new import) and one with the uploaded exhibit already stored (a re-import); the Response body renames it 'New'.
+     * Verifies: an upload stores the imported exhibit and clears loading, and fetches the collection it created with the user's permissions on it.
+     * Interacts with: ExhibitService.uploadJsonFiles, real ExhibitQuery, CollectionService.getCollection, real CollectionQuery.
+     * Data: one row with an empty store (a new import) and one with the uploaded exhibit already stored (a re-import); the response renames it 'New'.
      */
     it.each([
       ['a new import', false],
       ['a re-import', true],
     ])(
-      'stores nothing and leaves loading set for %s',
+      'stores the exhibit and clears loading for %s',
       (_case, alreadyStored) => {
-        const uploadJsonFiles = vi.fn(() =>
-          of(...uploadEvents(makeExhibit({ name: 'New' }))),
-        );
-        const { service, store, query } = setup({ api: { uploadJsonFiles } });
-        const stored = alreadyStored ? [makeExhibit()] : [];
-        store.set(stored);
-        const progress = recordEmissions(service.uploadProgress);
+        const response = new Subject<Exhibit>();
+        const collectionClaims = new Subject<void>();
+        const uploadJsonFiles = vi.fn(() => response);
+        const { service, store, query } = setup({
+          api: { uploadJsonFiles },
+          collectionClaimsAfter: collectionClaims,
+          collectionClaims: [
+            {
+              collectionId: 'c1',
+              permissions: [
+                CollectionPermission.EditCollection,
+                CollectionPermission.ManageCollection,
+              ],
+            },
+          ],
+        });
+        store.set(alreadyStored ? [makeExhibit()] : []);
         const file = new File(['{}'], 'exhibit.json');
 
-        service.uploadJson(file, 'events', true);
-
-        expect(uploadJsonFiles).toHaveBeenCalledWith(file, 'events', true);
-        expect(query.getAll()).toEqual(stored);
+        service.uploadJson(file);
         expect(query.getValue().loading).toBe(true);
-        expect(progress).toEqual([]);
+        response.next(makeExhibit({ name: 'New' }));
+        expect(query.getAll().map((item) => item.name)).not.toContain('New');
+        expect(TestBed.inject(CollectionQuery).hasEntity('c1')).toBe(false);
+        collectionClaims.next();
+
+        expect(uploadJsonFiles).toHaveBeenCalledWith(file);
+        expect(query.getAll().map((item) => item.name)).toEqual(['New']);
+        expect(query.getValue().loading).toBe(false);
+        expect(TestBed.inject(CollectionQuery).hasEntity('c1')).toBe(true);
+        const permissions = TestBed.inject(PermissionDataService);
+        expect(permissions.canEditCollection('c1')).toBe(true);
+        expect(permissions.canManageCollection('c1')).toBe(true);
       },
     );
 
     /**
-     * Verifies: a failed upload clears loading, resets progress to 0, and shows the problem title when there is no detail.
-     * Interacts with: ExhibitService.uploadJsonFiles (throws), MatSnackBar.open, uploadProgress.
+     * Verifies: a failed upload clears loading, and shows the problem title when there is no detail.
+     * Interacts with: ExhibitService.uploadJsonFiles (throws), MatSnackBar.open.
      * Data: an error body with only a title.
      */
     it('reports a failed upload', () => {
@@ -505,16 +571,74 @@ describe('ExhibitDataService', () => {
         throwError(() => ({ error: { title: 'Bad Request' } })),
       );
       const { service, query, open } = setup({ api: { uploadJsonFiles } });
-      const progress = recordEmissions(service.uploadProgress);
 
-      service.uploadJson(new File(['{}'], 'e.json'), 'events', true);
+      service.uploadJson(new File(['{}'], 'e.json'));
 
       expect(query.getValue().loading).toBe(false);
-      expect(progress).toEqual([0]);
       expect(open).toHaveBeenCalledWith('Bad Request', 'OK', {
         duration: 5000,
       });
     });
+  });
+
+  /**
+   * Verifies: a created, copied or uploaded exhibit enters the store only once its creator's permissions are loaded, so its buttons are enabled at once.
+   * Interacts with: the ExhibitService endpoint of each row, the "my permissions" endpoints through the real PermissionDataService, ExhibitQuery.
+   * Data: the user holds no claims at first; the reload grants ManageExhibit on the new item 'new'.
+   */
+  it.each<{
+    method: string;
+    api: () => ApiStub<ExhibitService>;
+    run: (service: ExhibitDataService) => void;
+  }>([
+    {
+      method: 'add()',
+      api: () => ({
+        createExhibit: vi.fn(() => of(wireExhibit({ id: 'new' }))),
+      }),
+      run: (service) =>
+        service.add({ name: 'Exercise One', collectionId: 'c1' }),
+    },
+    {
+      method: 'copy()',
+      api: () => ({ copyExhibit: vi.fn(() => of(wireExhibit({ id: 'new' }))) }),
+      run: (service) => service.copy('x1'),
+    },
+    {
+      method: 'uploadJson()',
+      api: () => ({
+        uploadJsonFiles: vi.fn(() => of(wireExhibit({ id: 'new' }))),
+      }),
+      run: (service) => service.uploadJson(new File(['{}'], 'x.json')),
+    },
+  ])('$method stores the item with its permissions loaded', ({ api, run }) => {
+    const claims = new Subject<void>();
+    const { service, query } = setup({
+      api: api(),
+      claimsAfter: claims,
+      exhibitClaims: [
+        { exhibitId: 'new', permissions: [ExhibitPermission.ManageExhibit] },
+      ],
+    });
+    const permissions = TestBed.inject(PermissionDataService);
+    const couldManage = recordEmissions(
+      query.selectAll().pipe(
+        filter((items) => items.some((item) => item.id === 'new')),
+        map(() => permissions.canManageExhibit('new')),
+      ),
+    );
+    expect(permissions.canManageExhibit('new')).toBe(false);
+
+    run(service);
+    expect(query.hasEntity('new')).toBe(false);
+    claims.next();
+
+    expect(couldManage[0]).toBe(true);
+    expect(query.getValue().loading).toBe(false);
+    // Download formats the date
+    expect(query.getEntity('new').dateCreated).toEqual(
+      new Date('2026-01-01T00:00:00Z'),
+    );
   });
 
   /**
